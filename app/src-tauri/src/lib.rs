@@ -5,11 +5,14 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use project::{Dab, Fade, Mask, Mode, Outline, Paint, PaintDab, Project, Settings, Shape, Tool};
+use project::{
+    Area, Dab, Erosion, Fade, Mask, Mode, Outline, Paint, PaintDab, Project, Settings, Shape, Tool,
+};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::Response;
 use terrain::Heightmap;
+use terrain::erode::{Hydraulic, Thermal, talus_for_angle};
 use terrain::paint::{BIOMES, Feature, TERRAINS};
 
 #[derive(Default)]
@@ -21,6 +24,9 @@ struct Session {
     pictures: Vec<Picture>,
     /// Where added PNG brushes are kept, so they are there next time.
     brush_dir: Option<PathBuf>,
+    /// The tiles the Erode dialog's preview changed. The preview is the last undo step
+    /// while the dialog is open, so a new preview or Cancel undoes it first.
+    erode_preview: Option<Vec<(i32, i32)>>,
 }
 
 struct Picture {
@@ -505,6 +511,7 @@ fn dabs(state: State<'_, Shared>, dabs: Vec<DabRequest>) -> Result<Vec<[i32; 2]>
                 "smooth" => Tool::Smooth,
                 "flatten" => Tool::Flatten,
                 "noise" => Tool::Noise,
+                "erode" => Tool::Erode,
                 other => return Err(format!("unknown brush {other}")),
             };
             let dab = Dab {
@@ -736,6 +743,102 @@ fn redo(state: State<'_, Shared>) -> Result<Info, String> {
     })
 }
 
+#[derive(Deserialize)]
+struct ErodeRequest {
+    /// The columns to erode: x0, z0, x1, z1, corners included.
+    area: [i32; 4],
+    /// Droplets per column; 0 for no rain.
+    rain: f32,
+    /// How much ground each droplet can carry; see [`Hydraulic::capacity`].
+    carve: f32,
+    /// Slopes steeper than this many degrees crumble; `None` for no crumbling.
+    crumble: Option<f32>,
+    seed: u32,
+}
+
+#[derive(Serialize)]
+struct ErodeResult {
+    /// Every tile the map needs to draw again: the ones the old preview changed and the
+    /// new ones.
+    tiles: Vec<[i32; 2]>,
+    info: Info,
+}
+
+/// How much of the change a column `inside` blocks in from the area's nearest edge takes,
+/// so erosion fades out at the edge instead of leaving a step.
+fn edge_fade(inside: i32) -> f32 {
+    ((inside as f32 + 1.0) / 12.0).clamp(0.0, 1.0)
+}
+
+/// Shows erosion on the map: undoes the last preview, then erodes the area as one step.
+#[tauri::command]
+async fn erode_preview(
+    state: State<'_, Shared>,
+    request: ErodeRequest,
+) -> Result<ErodeResult, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let mut session = lock(&state);
+        let previous = session.erode_preview.take().unwrap_or_default();
+        let project = session.project.as_mut().ok_or("no project is open")?;
+        if !previous.is_empty() {
+            project.undo().map_err(|e| e.to_string())?;
+        }
+        let [x0, z0, x1, z1] = request.area;
+        let area = Area { x0, z0, x1, z1 };
+        let erosion = Erosion {
+            rain: (request.rain > 0.0).then(|| Hydraulic {
+                capacity: request.carve.clamp(0.01, 2.0),
+                seed: request.seed,
+                ..Default::default()
+            }),
+            density: request.rain.clamp(0.0, 10.0),
+            crumble: request.crumble.map(|angle| Thermal {
+                talus: talus_for_angle(angle),
+                ..Default::default()
+            }),
+        };
+        project.begin_edit("Erosion");
+        let changed = project
+            .erode(area, &erosion, |x, z| {
+                edge_fade((x - x0).min(x1 - x).min(z - z0).min(z1 - z))
+            })
+            .map_err(|e| e.to_string());
+        project.end_edit();
+        let changed = changed?;
+        let mut tiles: std::collections::BTreeSet<(i32, i32)> = previous.into_iter().collect();
+        tiles.extend(changed.iter().copied());
+        let info = info_of(project);
+        if !changed.is_empty() {
+            session.erode_preview = Some(changed);
+        }
+        Ok(ErodeResult {
+            tiles: tiles.into_iter().map(|(x, z)| [x, z]).collect(),
+            info,
+        })
+    })
+    .await
+}
+
+/// Closes the Erode dialog: keeps the preview as an undo step, or undoes it.
+#[tauri::command]
+fn erode_finish(state: State<'_, Shared>, keep: bool) -> Result<ErodeResult, String> {
+    let mut session = lock(&state);
+    let previous = session.erode_preview.take().unwrap_or_default();
+    let project = session.project.as_mut().ok_or("no project is open")?;
+    if !keep && !previous.is_empty() {
+        project.undo().map_err(|e| e.to_string())?;
+    }
+    Ok(ErodeResult {
+        tiles: if keep {
+            Vec::new()
+        } else {
+            previous.into_iter().map(|(x, z)| [x, z]).collect()
+        },
+        info: info_of(project),
+    })
+}
+
 #[derive(Serialize)]
 struct ExportReport {
     chunks: usize,
@@ -844,6 +947,8 @@ pub fn run() {
             add_brush,
             remove_brush,
             end_stroke,
+            erode_preview,
+            erode_finish,
             undo,
             redo,
             export_world,

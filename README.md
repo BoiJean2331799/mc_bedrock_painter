@@ -32,7 +32,9 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    a flat world.
 2. Paint with the left mouse button. Hold it still to keep working.
    - **Raise** and **Lower** add or remove ground; **Smooth** evens out bumps;
-     **Flatten** levels to the height where the stroke started; **Noise** adds rough bumps.
+     **Flatten** levels to the height where the stroke started; **Noise** adds rough bumps;
+     **Erode** rains on the ground under the brush, so water carves small gullies and steep
+     bits crumble.
    - **Size** is the brush radius in blocks; **Strength** is how much each dab changes.
    - **Ground** paints a ground type (20 of them: grass, dirt, podzol, moss, mud, sand,
      red sand, gravel, clay, stone, terracotta, snow, packed ice and more). The top block and
@@ -48,12 +50,18 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      the outline on the map shows its shape. **Add PNG…** makes a brush from any picture:
      white paints fully, black not at all. The app keeps its own copy, and **Remove** deletes
      that copy.
-3. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
-4. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
+3. **Erode…** (or R) erodes a whole area at once: what's on screen, or the whole map. Rain
+   carves valleys and leaves the soil it carries lower down; **Carving** sets how deep it cuts.
+   **Crumble steep slopes** lets ground steeper than the angle you pick slide down. The map
+   shows the result while you move the sliders, **Rain again** tries other raindrops, and
+   **Apply** keeps it as one undo step (**Cancel** puts it back). The edge of the area fades
+   out over 12 blocks, so there is no step where it stops.
+4. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
+5. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
    move and zoom, and changes while you paint. Drag in it to turn, right-drag to move, scroll
    to zoom. It shows painted ground and trees too. **Blocks near the middle** shows the
    128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures).
-5. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
+6. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
    folder for a server, with the world name, game mode, sea level and snow line.
 
 | Keys | |
@@ -62,7 +70,8 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 | Ctrl/Cmd + S, Ctrl/Cmd + Shift + S | Save, save as |
 | Ctrl/Cmd + N, O, E | New, open, export |
 | 1 to 5 | Raise, lower, smooth, flatten, noise |
-| 6, 7, 8 | Ground, biome, trees |
+| 6, 7, 8, 9 | Ground, biome, trees, erode |
+| R | Erode a whole area |
 | X | Erase on or off |
 | [ and ] | Smaller or bigger brush |
 | , and . | Turn the brush 15° left or right |

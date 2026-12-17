@@ -10,6 +10,7 @@
 //!   tiles load the first time they are read, so large maps open at once.
 
 pub mod brush;
+pub mod erode;
 pub mod paint;
 pub mod preview;
 pub mod render;
@@ -28,6 +29,7 @@ use terrain::paint::Feature;
 use terrain::{Grid, Heightmap, Report};
 
 pub use brush::{Dab, Tool};
+pub use erode::{Area, Erosion};
 pub use paint::{Paint, PaintDab};
 pub use shape::{Fade, Mask, Outline, Shape};
 pub use tile::{LayerId, TILE, Tile};

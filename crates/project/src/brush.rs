@@ -17,6 +17,9 @@ pub enum Tool {
     Flatten,
     /// Adds bumps up to `strength` blocks high, from a fixed noise pattern.
     Noise,
+    /// Rain under the brush carves gullies and drops what it washes off lower down;
+    /// `strength` is 0 to 1.
+    Erode,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +81,9 @@ impl Project {
 
     /// Applies one dab with a brush shape (round, square or a picture).
     pub fn apply_shaped_dab(&mut self, dab: &Dab, shape: &Shape) -> Result<Vec<(i32, i32)>> {
+        if dab.tool == Tool::Erode {
+            return self.erode_dab(dab, shape);
+        }
         let r = dab.radius.max(0.5);
         let reach = shape.reach(r);
         let x0 = (dab.x - reach).floor() as i32;
@@ -142,6 +148,7 @@ impl Project {
                         let n = terrain::island::fbm(x as f32 / 24.0, z as f32 / 24.0, dab.seed);
                         current + (n - 0.5) * 2.0 * dab.strength * weight
                     }
+                    Tool::Erode => unreachable!("handled above"),
                 };
                 let new = new.clamp(
                     (bedrock::world::MIN_Y + 1) as f32,

@@ -21,6 +21,7 @@
       <div class="group">
         <button id="btn-fit" title="Show the whole map (F)">Fit</button>
         <button id="btn-3d" title="Show the 3D view beside the map (V)">3D view</button>
+        <button id="btn-erode" title="Erode the map with rain and crumbling slopes (R)">Erode…</button>
         <button id="btn-export" class="primary" title="Export a Bedrock world (Ctrl+E)">Export world</button>
       </div>
       <div class="title" id="project-title">No project open</div>
@@ -35,6 +36,7 @@
           <button data-tool="smooth" title="Smooth (3)">Smooth</button>
           <button data-tool="flatten" title="Flatten to the height where you start (4)">Flatten</button>
           <button data-tool="noise" title="Add rough bumps (5)">Noise</button>
+          <button data-tool="erode" title="Rain carves gullies under the brush (9)">Erode</button>
         </div>
         <h2>Paint</h2>
         <div class="tools" id="paint-tools">
@@ -151,6 +153,35 @@
         <menu>
           <button value="cancel" formnovalidate>Cancel</button>
           <button value="ok" class="primary" id="new-ok">Create</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="erode-dialog">
+      <form method="dialog" id="erode-form">
+        <h2>Erode</h2>
+        <p class="hint">The map shows the result as you change these. Apply keeps it as one undo step.</p>
+        <label class="field">Area
+          <select name="area">
+            <option value="screen">What's on screen</option>
+            <option value="map">Whole map</option>
+          </select>
+        </label>
+        <label class="slider"><span>Rain <output id="erode-rain-out"></output></span>
+          <input name="rain" type="range" min="0" max="100" value="35" />
+        </label>
+        <label class="slider"><span>Carving <output id="erode-carve-out"></output></span>
+          <input name="carve" type="range" min="5" max="100" value="30" />
+        </label>
+        <label class="check"><input name="crumble" type="checkbox" checked /> Crumble steep slopes</label>
+        <label class="slider" id="erode-angle-wrap"><span>Steeper than <output id="erode-angle-out"></output></span>
+          <input name="angle" type="range" min="30" max="80" step="5" value="55" />
+        </label>
+        <p class="hint" id="erode-status"></p>
+        <menu>
+          <button type="button" id="erode-again">Rain again</button>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="ok" class="primary" id="erode-apply">Apply</button>
         </menu>
       </form>
     </dialog>

@@ -2,7 +2,16 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Mode = "creative" | "survival" | "adventure";
-export type Tool = "raise" | "lower" | "smooth" | "flatten" | "noise" | "ground" | "biome" | "trees";
+export type Tool =
+  | "raise"
+  | "lower"
+  | "smooth"
+  | "flatten"
+  | "noise"
+  | "erode"
+  | "ground"
+  | "biome"
+  | "trees";
 /** Tools that paint a layer instead of shaping the ground. */
 export type PaintTool = "ground" | "biome" | "trees";
 
@@ -44,6 +53,23 @@ export interface ImportOptions {
   snow_line: number | null;
   scale: number;
   blur: number;
+}
+
+export interface ErodeRequest {
+  /** x0, z0, x1, z1, corners included. */
+  area: [number, number, number, number];
+  /** Droplets per column; 0 for no rain. */
+  rain: number;
+  /** How much ground each droplet can carry. */
+  carve: number;
+  /** Slopes steeper than this many degrees crumble; null for none. */
+  crumble: number | null;
+  seed: number;
+}
+
+export interface ErodeResult {
+  tiles: [number, number][];
+  info: Info;
 }
 
 export interface Dab {
@@ -134,6 +160,10 @@ export const api = {
   beginStroke: (name: string) => invoke<void>("begin_stroke", { name }),
   dabs: (dabs: Dab[]) => invoke<[number, number][]>("dabs", { dabs }),
   endStroke: () => invoke<Info>("end_stroke"),
+  /** Undoes the last erosion preview and shows a new one. */
+  erodePreview: (request: ErodeRequest) => invoke<ErodeResult>("erode_preview", { request }),
+  /** Keeps the erosion preview as an undo step, or undoes it. */
+  erodeFinish: (keep: boolean) => invoke<ErodeResult>("erode_finish", { keep }),
   undo: () => invoke<Info>("undo"),
   redo: () => invoke<Info>("redo"),
   /** Heights (f32, NaN where empty) on a grid of nx by nz points, `step` blocks apart. */

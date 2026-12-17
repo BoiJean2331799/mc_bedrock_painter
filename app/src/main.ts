@@ -7,6 +7,7 @@ import {
   errorText,
   type BrushItem,
   type Dab,
+  type ErodeRequest,
   type Fade,
   type Info,
   type Mode,
@@ -69,6 +70,7 @@ const TOOL_NAMES: Record<Tool, string> = {
   smooth: "Smooth",
   flatten: "Flatten",
   noise: "Noise",
+  erode: "Erode",
   ground: "Paint ground",
   biome: "Paint biome",
   trees: "Paint trees",
@@ -79,6 +81,7 @@ const TOOL_HINTS: Record<Tool, string> = {
   smooth: "Evens out bumps and sharp edges.",
   flatten: "Levels the ground to the height where you started the stroke.",
   noise: "Adds rough, natural-looking bumps.",
+  erode: "Rain carves gullies under the brush and leaves what it washes off lower down. Hold to carve deeper.",
   ground: "Paints the top blocks. Pick a type above; the soil under it changes too.",
   biome: "Paints the biome, which sets grass and water colours, weather and which animals spawn.",
   trees: "Each stroke adds more. Dark dots on the map are the exact trees the world gets.",
@@ -288,8 +291,9 @@ function dabStrength(): number {
     case "noise":
       return s * 1.5;
     case "smooth":
+    case "erode":
     case "trees":
-      return s; // share of the way to the average, or to full density
+      return s; // share of the way to the average, rain, or full density
     default:
       return s * 0.5; // share of the way to the target
   }
@@ -309,7 +313,7 @@ function update(next: Info | null) {
   if (info) view3d?.setColours(info.settings.sea_level, info.snow_line_used);
   const open = info !== null;
   $("empty").hidden = open;
-  for (const id of ["btn-save", "btn-save-as", "btn-export", "btn-fit", "btn-3d"]) {
+  for (const id of ["btn-save", "btn-save-as", "btn-export", "btn-fit", "btn-3d", "btn-erode"]) {
     $<HTMLButtonElement>(id).disabled = !open || busy;
   }
   for (const id of ["btn-new", "btn-open"]) $<HTMLButtonElement>(id).disabled = busy;
@@ -552,10 +556,134 @@ exportForm.addEventListener("submit", async (e) => {
   );
 });
 
+// ---- Erode ----
+
+const erodeDialog = $<HTMLDialogElement>("erode-dialog");
+const erodeForm = $<HTMLFormElement>("erode-form");
+const erodeField = <T extends HTMLInputElement | HTMLSelectElement>(name: string) =>
+  erodeForm.elements.namedItem(name) as T;
+let erodeArea: [number, number, number, number] = [0, 0, 0, 0];
+let erodeSeed = 1;
+let erodeTimer = 0;
+// A preview runs one at a time; a change while one runs asks for another after it.
+let erodeRunning = false;
+let erodeAgain = false;
+
+function erodeRequest(): ErodeRequest {
+  const rain = Number(erodeField<HTMLInputElement>("rain").value);
+  const crumble = erodeField<HTMLInputElement>("crumble").checked;
+  return {
+    area: erodeField<HTMLSelectElement>("area").value === "map" ? mapArea() : erodeArea,
+    rain: (rain / 100) * 3, // droplets per column, up to 3
+    carve: Number(erodeField<HTMLInputElement>("carve").value) / 100,
+    crumble: crumble ? Number(erodeField<HTMLInputElement>("angle").value) : null,
+    seed: erodeSeed,
+  };
+}
+
+function mapArea(): [number, number, number, number] {
+  const b = map.bounds();
+  return b ? [b.x0, b.z0, b.x1 - 1, b.z1 - 1] : [0, 0, 0, 0];
+}
+
+function showErodeValues() {
+  const rain = Number(erodeField<HTMLInputElement>("rain").value);
+  $("erode-rain-out").textContent = rain === 0 ? "none" : `${rain}`;
+  $("erode-carve-out").textContent = erodeField<HTMLInputElement>("carve").value;
+  $("erode-angle-out").textContent = `${erodeField<HTMLInputElement>("angle").value}°`;
+  $("erode-angle-wrap").hidden = !erodeField<HTMLInputElement>("crumble").checked;
+}
+
+function scheduleErode(delay = 250) {
+  showErodeValues();
+  clearTimeout(erodeTimer);
+  erodeTimer = window.setTimeout(() => void runErode(), delay);
+}
+
+async function runErode() {
+  if (!erodeDialog.open) return;
+  if (erodeRunning) {
+    erodeAgain = true;
+    return;
+  }
+  erodeRunning = true;
+  $("erode-status").textContent = "Working…";
+  $<HTMLButtonElement>("erode-apply").disabled = true;
+  const start = performance.now();
+  try {
+    const result = await api.erodePreview(erodeRequest());
+    update(result.info);
+    map.invalidate(result.tiles);
+    view3d?.tilesChanged(result.tiles);
+    const seconds = ((performance.now() - start) / 1000).toFixed(1);
+    $("erode-status").textContent = result.tiles.length
+      ? `Showing the result (${seconds} s). Move the map to look around.`
+      : "Nothing changed. Try more rain or carving, or an area with hills.";
+  } catch (e) {
+    $("erode-status").textContent = errorText(e);
+  } finally {
+    erodeRunning = false;
+    $<HTMLButtonElement>("erode-apply").disabled = false;
+    if (erodeAgain && erodeDialog.open) {
+      erodeAgain = false;
+      void runErode();
+    }
+  }
+}
+
+function openErode() {
+  if (!info || busy || painting || erodeDialog.open) return;
+  const v = map.visible();
+  erodeArea = [Math.floor(v.x0), Math.floor(v.z0), Math.ceil(v.x1) - 1, Math.ceil(v.z1) - 1];
+  erodeSeed = Math.floor(Math.random() * 2 ** 31);
+  erodeDialog.show();
+  $("btn-erode").classList.add("active");
+  scheduleErode(0);
+}
+
+async function closeErode(keep: boolean) {
+  clearTimeout(erodeTimer);
+  erodeAgain = false;
+  // Let a preview that is still running finish before deciding what to keep.
+  while (erodeRunning) await new Promise((r) => setTimeout(r, 50));
+  erodeDialog.close();
+  $("btn-erode").classList.remove("active");
+  try {
+    const result = await api.erodeFinish(keep);
+    update(result.info);
+    map.invalidate(result.tiles);
+    view3d?.tilesChanged(result.tiles);
+    if (keep && info?.undo === "Erosion") say("Erosion applied. Undo takes it back.");
+  } catch (e) {
+    say(errorText(e));
+  }
+}
+
+erodeForm.addEventListener("input", () => scheduleErode());
+erodeForm.addEventListener("change", () => scheduleErode());
+$("erode-again").addEventListener("click", () => {
+  erodeSeed = Math.floor(Math.random() * 2 ** 31);
+  scheduleErode(0);
+});
+erodeForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+  void closeErode(submitter?.value === "ok");
+});
+erodeDialog.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  void closeErode(false);
+});
+$("btn-erode").addEventListener("click", () => {
+  if (erodeDialog.open) void closeErode(false);
+  else openErode();
+});
+showErodeValues();
+
 // ---- Undo, redo ----
 
 async function undo() {
-  if (!info?.undo || busy || painting) return;
+  if (!info?.undo || busy || painting || erodeDialog.open) return;
   try {
     update(await api.undo());
     map.invalidateAll();
@@ -565,7 +693,7 @@ async function undo() {
   }
 }
 async function redo() {
-  if (!info?.redo || busy || painting) return;
+  if (!info?.redo || busy || painting || erodeDialog.open) return;
   try {
     update(await api.redo());
     map.invalidateAll();
@@ -690,6 +818,8 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 canvas.addEventListener("pointerdown", (e) => {
   if (!info || busy) return;
+  // While Erode is open the map shows its preview; it can be moved but not painted.
+  if (erodeDialog.open && e.button === 0 && !spaceHeld) return;
   canvas.setPointerCapture(e.pointerId);
   if (e.button === 1 || e.button === 2 || (e.button === 0 && spaceHeld)) {
     panning = { x: e.clientX, y: e.clientY };
@@ -828,8 +958,11 @@ window.addEventListener("keydown", (e) => {
   } else if (k === "f") {
     map.fit();
     showZoom();
-  } else if (["1", "2", "3", "4", "5", "6", "7", "8"].includes(e.key)) {
-    setTool((["raise", "lower", "smooth", "flatten", "noise", "ground", "biome", "trees"] as Tool[])[Number(e.key) - 1]);
+  } else if (["1", "2", "3", "4", "5", "6", "7", "8", "9"].includes(e.key)) {
+    const keys: Tool[] = ["raise", "lower", "smooth", "flatten", "noise", "ground", "biome", "trees", "erode"];
+    setTool(keys[Number(e.key) - 1]);
+  } else if (k === "r" && info) {
+    openErode();
   } else if (k === "x") {
     eraseBox.checked = !eraseBox.checked;
   } else if (e.key === ",") {

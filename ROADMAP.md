@@ -43,8 +43,8 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 26. [x] Trees and plants
 
 ## Phase 7: Erosion
-27. [ ] Hydraulic erosion with live preview
-28. [ ] Thermal erosion
+27. [x] Hydraulic erosion with live preview
+28. [x] Thermal erosion
 
 ## Phase 8: Structures
 29. [ ] `.mcstructure` reader

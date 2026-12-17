@@ -53,10 +53,7 @@ impl Project {
         let step = 1i32 << lod;
         let size = TILE >> lod;
         let sea = self.settings.sea_level as f32;
-        let snow = self
-            .settings
-            .snow_line
-            .unwrap_or(self.settings.sea_level + 58) as f32;
+        let snow = self.snow_line() as f32;
         let (bx, bz) = (key.0 * TILE as i32, key.1 * TILE as i32);
 
         // Heights with one sample of border on each side, for shading across tile edges.

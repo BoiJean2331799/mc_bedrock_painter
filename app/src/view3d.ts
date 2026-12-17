@@ -1,0 +1,494 @@
+// The 3D view: a height mesh of what the 2D map shows, lit like the map, with water at
+// the sea level, and Minecraft-style blocks around the middle when "Blocks" is on.
+// It follows the 2D map and updates while you paint.
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { api } from "./api";
+import { TILE } from "./map";
+
+/** The most mesh points along one side; more is slower to update while painting. */
+const MAX_SIDE = 320;
+/** The smallest area the view shows, in blocks, when the 2D map is zoomed far in. */
+const MIN_AREA = 256;
+/** The side of the square of blocks around the middle. */
+const BLOCK_AREA = 128;
+
+export interface Area {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
+interface Region {
+  x0: number;
+  z0: number;
+  nx: number;
+  nz: number;
+  step: number;
+}
+
+// Colours by kind of ground (the codes the Rust side sends), sRGB.
+const GROUND_TOP: Record<number, number> = {
+  1: 0x8a8580, // gravel
+  2: 0xd9cc96, // sand under water
+  3: 0xdccf9c, // beach sand
+  4: 0x6aa84f, // grass
+  5: 0x8c8c8c, // stone
+  6: 0xf2f5f8, // snow
+};
+const GROUND_SIDE: Record<number, number> = {
+  1: 0x8a8580,
+  2: 0xd9cc96,
+  3: 0xdccf9c,
+  4: 0x8b6544, // dirt
+  5: 0x8c8c8c,
+  6: 0x8c8c8c, // stone under snow
+};
+
+const LAND: [number, [number, number, number]][] = [
+  [0, [219, 207, 157]],
+  [3, [104, 160, 72]],
+  [30, [72, 124, 52]],
+  [55, [128, 112, 90]],
+  [80, [150, 150, 150]],
+];
+
+/** The colour of the smooth mesh at a height, in linear RGB for three.js. */
+function meshColour(h: number, sea: number, snow: number, out: THREE.Color) {
+  let rgb: [number, number, number];
+  if (h < sea) {
+    rgb = sea - h >= 12 ? [138, 133, 128] : [217, 204, 150];
+  } else if (h >= snow) {
+    rgb = [242, 245, 248];
+  } else {
+    const above = h - sea;
+    rgb = LAND[LAND.length - 1][1];
+    for (let i = 0; i + 1 < LAND.length; i++) {
+      const [h0, c0] = LAND[i];
+      const [h1, c1] = LAND[i + 1];
+      if (above < h1) {
+        const t = (above - h0) / (h1 - h0);
+        rgb = [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t];
+        break;
+      }
+    }
+  }
+  out.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+}
+
+export class View3D {
+  readonly element: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(50, 1, 0.5, 30000);
+  private controls: OrbitControls;
+  private terrain: THREE.Mesh;
+  private terrainMaterial: THREE.MeshLambertMaterial;
+  private hole = { value: new THREE.Vector4(0, 0, 0, 0) };
+  private water: THREE.Mesh;
+  private blocks = new THREE.Group();
+  private region: Region | null = null;
+  private sea = 62;
+  private snow = 120;
+  private open = false;
+  private wantBlocks = false;
+  private blockArea: { x0: number; z0: number } | null = null;
+  private busy = new Set<string>();
+  private again = new Set<string>();
+  private framed = false;
+  /** The side of the area the camera was placed for, in blocks. */
+  private size = 0;
+  /** The average ground height of the area, where the camera looks. */
+  private groundY = 63;
+  private needsRender = true;
+
+  constructor(element: HTMLElement) {
+    this.element = element;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setPixelRatio(devicePixelRatio);
+    element.prepend(this.renderer.domElement);
+    this.scene.background = new THREE.Color(0x9cc4ec);
+    this.scene.fog = new THREE.Fog(0x9cc4ec, 2000, 9000);
+
+    this.scene.add(new THREE.HemisphereLight(0xdde8ff, 0x5a5040, 0.8));
+    // Light from the north-west, as on the 2D map.
+    const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+    sun.position.set(-1, 1.6, -1);
+    this.scene.add(sun);
+
+    this.terrainMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+    // Leave a hole where the blocks are, so the two don't show through each other.
+    this.terrainMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.hole = this.hole;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vWorldXZ;")
+        .replace(
+          "#include <project_vertex>",
+          "#include <project_vertex>\nvWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;",
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vWorldXZ;\nuniform vec4 hole;")
+        .replace(
+          "void main() {",
+          "void main() {\nif (vWorldXZ.x > hole.x && vWorldXZ.x < hole.z && vWorldXZ.y > hole.y && vWorldXZ.y < hole.w) discard;",
+        );
+    };
+    this.terrain = new THREE.Mesh(new THREE.BufferGeometry(), this.terrainMaterial);
+    this.scene.add(this.terrain);
+
+    this.water = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshLambertMaterial({ color: 0x3f76e4, transparent: true, opacity: 0.72, depthWrite: false }),
+    );
+    this.water.renderOrder = 1;
+    this.scene.add(this.water);
+    this.scene.add(this.blocks);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.controls.screenSpacePanning = false;
+    this.controls.addEventListener("change", () => {
+      this.needsRender = true;
+    });
+    this.controls.addEventListener("end", () => this.updateBlocks());
+
+    new ResizeObserver(() => this.resize()).observe(element);
+    const loop = () => {
+      if (this.open && this.needsRender) {
+        this.needsRender = false;
+        this.renderer.render(this.scene, this.camera);
+      }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  setOpen(open: boolean) {
+    this.open = open;
+    if (open) {
+      this.resize();
+      this.refreshAll();
+    }
+  }
+
+  setBlocks(on: boolean) {
+    this.wantBlocks = on;
+    this.blockArea = null;
+    this.updateBlocks();
+  }
+
+  setColours(sea: number, snow: number) {
+    if (sea === this.sea && snow === this.snow) return;
+    this.sea = sea;
+    this.snow = snow;
+    this.refreshAll();
+  }
+
+  /** Forgets everything, for a newly opened project. */
+  reset() {
+    this.region = null;
+    this.framed = false;
+    this.size = 0;
+    this.blockArea = null;
+    this.clearBlocks();
+    this.terrain.geometry.dispose();
+    this.terrain.geometry = new THREE.BufferGeometry();
+    this.needsRender = true;
+  }
+
+  /** Points the camera at the whole area again. */
+  frame() {
+    this.framed = false;
+    if (this.region) this.placeCamera(this.region, true);
+  }
+
+  /** Follows the 2D map: shows `view`, the part of the map on screen, within `bounds`. */
+  follow(view: Area, bounds: Area | null) {
+    if (!bounds) return;
+    let { x0, z0, x1, z1 } = view;
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+    const half = Math.max(x1 - x0, z1 - z0, MIN_AREA) / 2;
+    x0 = Math.max(bounds.x0, Math.floor(cx - half));
+    z0 = Math.max(bounds.z0, Math.floor(cz - half));
+    x1 = Math.min(bounds.x1, Math.ceil(cx + half));
+    z1 = Math.min(bounds.z1, Math.ceil(cz + half));
+    if (x1 - x0 < 2 || z1 - z0 < 2) return;
+    const step = Math.max(1, Math.ceil(Math.max(x1 - x0, z1 - z0) / MAX_SIDE));
+    x0 = Math.floor(x0 / step) * step;
+    z0 = Math.floor(z0 / step) * step;
+    const region: Region = {
+      x0,
+      z0,
+      step,
+      nx: Math.floor((x1 - 1 - x0) / step) + 1,
+      nz: Math.floor((z1 - 1 - z0) / step) + 1,
+    };
+    const old = this.region;
+    if (old && old.x0 === region.x0 && old.z0 === region.z0 && old.nx === region.nx && old.nz === region.nz && old.step === region.step) {
+      return;
+    }
+    this.region = region;
+    if (this.open) void this.loadHeights(region, true);
+  }
+
+  /** Tiles changed by painting, undo or redo: reload what the view shows of them. */
+  tilesChanged(tiles: [number, number][]) {
+    if (!this.open || !this.region) return;
+    const r = this.region;
+    const rx1 = r.x0 + r.nx * r.step;
+    const rz1 = r.z0 + r.nz * r.step;
+    const touches = (ax0: number, az0: number, ax1: number, az1: number) =>
+      tiles.some(([tx, tz]) => {
+        const bx0 = tx * TILE - 1;
+        const bz0 = tz * TILE - 1;
+        return bx0 < ax1 && bx0 + TILE + 2 > ax0 && bz0 < az1 && bz0 + TILE + 2 > az0;
+      });
+    if (touches(r.x0, r.z0, rx1, rz1)) void this.loadHeights(r, false);
+    const b = this.blockArea;
+    if (b && touches(b.x0, b.z0, b.x0 + BLOCK_AREA, b.z0 + BLOCK_AREA)) void this.loadBlocks(b);
+  }
+
+  refreshAll() {
+    if (!this.open) return;
+    if (this.region) void this.loadHeights(this.region, true);
+    if (this.blockArea) void this.loadBlocks(this.blockArea);
+    else this.updateBlocks();
+  }
+
+  private resize() {
+    const w = this.element.clientWidth;
+    const h = this.element.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = "100%";
+    this.renderer.domElement.style.height = "100%";
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.needsRender = true;
+  }
+
+  /** Runs `work` once at a time per name; a call while busy runs it again afterwards. */
+  private async once(name: string, work: () => Promise<void>) {
+    if (this.busy.has(name)) {
+      this.again.add(name);
+      return;
+    }
+    this.busy.add(name);
+    try {
+      do {
+        this.again.delete(name);
+        await work();
+      } while (this.again.has(name));
+    } catch (e) {
+      console.error("3D view", name, e);
+    } finally {
+      this.busy.delete(name);
+    }
+  }
+
+  private loadHeights(region: Region, rebuild: boolean) {
+    return this.once("heights", async () => {
+      // The region may have moved on while waiting; use the newest one.
+      const r = this.region ?? region;
+      const buffer = await api.heights(r.x0, r.z0, r.nx, r.nz, r.step);
+      if (r !== this.region) {
+        this.again.add("heights");
+        return;
+      }
+      this.applyHeights(r, new Float32Array(buffer), rebuild);
+    });
+  }
+
+  private applyHeights(r: Region, heights: Float32Array, rebuild: boolean) {
+    const n = r.nx * r.nz;
+    if (heights.length !== n) return;
+    let geometry = this.terrain.geometry;
+    const fresh = rebuild || !geometry.getAttribute("position") || geometry.getAttribute("position").count !== n;
+    if (fresh) {
+      geometry.dispose();
+      geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      this.terrain.geometry = geometry;
+    }
+    const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const col = geometry.getAttribute("color") as THREE.BufferAttribute;
+    const c = new THREE.Color();
+    let min = Infinity;
+    let sum = 0;
+    let count = 0;
+    for (let j = 0; j < r.nz; j++) {
+      for (let i = 0; i < r.nx; i++) {
+        const k = j * r.nx + i;
+        const h = heights[k];
+        const valid = !Number.isNaN(h);
+        // Mesh tops line up with block tops: a column's top block fills y to y + 1.
+        pos.setXYZ(k, r.x0 + i * r.step + 0.5, valid ? h + 1 : 0, r.z0 + j * r.step + 0.5);
+        if (valid) {
+          min = Math.min(min, h);
+          sum += h;
+          count++;
+          meshColour(h, this.sea, this.snow, c);
+          col.setXYZ(k, c.r, c.g, c.b);
+        }
+      }
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    if (fresh) {
+      // Triangles only where all four corners have ground.
+      const index: number[] = [];
+      for (let j = 0; j + 1 < r.nz; j++) {
+        for (let i = 0; i + 1 < r.nx; i++) {
+          const a = j * r.nx + i;
+          const b = a + 1;
+          const d = a + r.nx;
+          const e = d + 1;
+          if ([a, b, d, e].some((v) => Number.isNaN(heights[v]))) continue;
+          index.push(a, d, b, b, d, e);
+        }
+      }
+      geometry.setIndex(index);
+    }
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+
+    // Water across the whole area at the sea's surface.
+    const w = r.nx * r.step;
+    const d = r.nz * r.step;
+    this.water.scale.set(w, 1, d);
+    this.water.position.set(r.x0 + w / 2, this.sea + 1, r.z0 + d / 2);
+    this.water.visible = Number.isFinite(min) && min < this.sea;
+
+    // The camera turns around the ground, not the sea, so zooming in lands on the land.
+    if (count) this.groundY = Math.max(this.sea, sum / count) + 1;
+    if (fresh) this.placeCamera(r, !this.framed);
+    this.needsRender = true;
+  }
+
+  /** Moves the camera with the area; frames it the first time. */
+  private placeCamera(r: Region, frame: boolean) {
+    const cx = r.x0 + (r.nx * r.step) / 2;
+    const cz = r.z0 + (r.nz * r.step) / 2;
+    const size = Math.max(r.nx, r.nz) * r.step;
+    const before = this.size;
+    this.size = size;
+    if (frame) {
+      this.framed = true;
+      // Far enough back that the whole area fits across the view, looking down at about 40°.
+      const vfov = THREE.MathUtils.degToRad(this.camera.fov);
+      const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+      const distance = (size * 0.42) / Math.tan(Math.min(vfov, hfov) / 2);
+      this.controls.target.set(cx, this.groundY, cz);
+      this.camera.position.set(cx, this.groundY + distance * 0.64, cz + distance * 0.77);
+    } else {
+      // Keep the angle; move in or out as the area grows or shrinks.
+      const offset = this.camera.position.clone().sub(this.controls.target);
+      if (before > 0) offset.multiplyScalar(size / before);
+      this.controls.target.set(cx, this.groundY, cz);
+      this.camera.position.copy(this.controls.target).add(offset);
+    }
+    this.controls.update();
+    this.updateBlocks();
+    this.needsRender = true;
+  }
+
+  // ---- Blocks ----
+
+  private updateBlocks() {
+    if (!this.open) return;
+    if (!this.wantBlocks || !this.region) {
+      this.blockArea = null;
+      this.clearBlocks();
+      return;
+    }
+    const t = this.controls.target;
+    const half = BLOCK_AREA / 2;
+    const area = { x0: Math.round((t.x - half) / 16) * 16, z0: Math.round((t.z - half) / 16) * 16 };
+    if (this.blockArea && this.blockArea.x0 === area.x0 && this.blockArea.z0 === area.z0) return;
+    this.blockArea = area;
+    void this.loadBlocks(area);
+  }
+
+  private clearBlocks() {
+    for (const child of [...this.blocks.children]) {
+      const mesh = child as THREE.InstancedMesh;
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      this.blocks.remove(mesh);
+    }
+    this.hole.value.set(0, 0, 0, 0);
+    this.needsRender = true;
+  }
+
+  private loadBlocks(area: { x0: number; z0: number }) {
+    return this.once("blocks", async () => {
+      const a = this.blockArea ?? area;
+      const bytes = new DataView(await api.surface(a.x0, a.z0, BLOCK_AREA, BLOCK_AREA));
+      if (a !== this.blockArea) {
+        if (this.blockArea) this.again.add("blocks");
+        return;
+      }
+      this.buildBlocks(a, bytes);
+    });
+  }
+
+  private buildBlocks(a: { x0: number; z0: number }, bytes: DataView) {
+    const n = BLOCK_AREA;
+    if (bytes.byteLength !== n * n * 4) return;
+    const top = (i: number, j: number): number | null => {
+      if (i < 0 || j < 0 || i >= n || j >= n) return null;
+      const y = bytes.getInt16((j * n + i) * 4, true);
+      return y === -32768 ? null : y;
+    };
+    const kind = (i: number, j: number) => bytes.getUint8((j * n + i) * 4 + 2);
+
+    // Each column is its top block plus a column under it, down to its lowest neighbour.
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const tops = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), n * n);
+    const sides = new THREE.InstancedMesh(box.clone(), new THREE.MeshLambertMaterial(), n * n);
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    let nt = 0;
+    let ns = 0;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const y = top(i, j);
+        if (y === null) continue;
+        const k = kind(i, j);
+        const x = a.x0 + i;
+        const z = a.z0 + j;
+        // A little light and dark from block to block, so single blocks stand out.
+        const jitter = 0.94 + (((x * 73856093) ^ (z * 19349663)) & 15) / 125;
+        m.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
+        tops.setMatrixAt(nt, m);
+        c.setHex(GROUND_TOP[k] ?? 0xff00ff, THREE.SRGBColorSpace).multiplyScalar(jitter);
+        tops.setColorAt(nt++, c);
+        const around = [top(i + 1, j), top(i - 1, j), top(i, j + 1), top(i, j - 1)];
+        // At the edge of the area, show some depth instead of a hole.
+        const lowest = around.some((v) => v === null) ? y - 6 : Math.min(...(around as number[]));
+        const bottom = Math.max(lowest + 1, y - 64);
+        if (bottom < y) {
+          const height = y - bottom;
+          m.makeScale(1, height, 1).setPosition(x + 0.5, bottom + height / 2, z + 0.5);
+          sides.setMatrixAt(ns, m);
+          c.setHex(GROUND_SIDE[k] ?? 0xff00ff, THREE.SRGBColorSpace).multiplyScalar(jitter);
+          sides.setColorAt(ns++, c);
+        }
+      }
+    }
+    tops.count = nt;
+    sides.count = ns;
+    for (const mesh of [tops, sides]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+    this.clearBlocks();
+    this.blocks.add(tops, sides);
+    this.hole.value.set(a.x0, a.z0, a.x0 + n, a.z0 + n);
+    this.needsRender = true;
+  }
+}

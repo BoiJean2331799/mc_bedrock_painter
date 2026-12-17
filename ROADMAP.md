@@ -34,8 +34,8 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 21. [x] Export dialog
 
 ## Phase 5: 3D preview
-22. [ ] three.js height mesh that updates while painting
-23. [ ] Block view near the camera (flat colours or textures from your own resource pack)
+22. [x] three.js height mesh that updates while painting
+23. [x] Block view near the camera (flat colours; textures from your own resource pack are for later)
 
 ## Phase 6: Layers
 24. [ ] Terrain type palette
@@ -65,3 +65,8 @@ Ideas suggested while building, worked on after the phases above.
 
 - Heightmap generator: New > Generate (size, seed, shape, roughness, sea, live preview) and
   Export heightmap PNG from any project. (Suggested Dec 17, 2026)
+- Structure editor and converter: the structure editor already built (open, edit and save
+  .mcstructure and Java .nbt) as a second window of the app. Same Vite, TypeScript and three.js
+  stack, so it can come in nearly as is; saving moves to the app's save dialog, three.js goes to
+  one version, and the pack folder picker needs a check on Mac. Later: place a structure on the
+  map and export it into the world (a new object layer in `project`). (Suggested Dec 17, 2026)

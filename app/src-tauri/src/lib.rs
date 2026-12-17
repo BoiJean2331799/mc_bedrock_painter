@@ -50,6 +50,8 @@ struct Info {
     tiles: Vec<[i32; 2]>,
     undo: Option<String>,
     redo: Option<String>,
+    /// The y where snow starts on export, with the automatic value filled in.
+    snow_line_used: i32,
 }
 
 fn info_of(p: &Project) -> Info {
@@ -60,6 +62,7 @@ fn info_of(p: &Project) -> Info {
         tiles: p.tile_keys().into_iter().map(|(x, z)| [x, z]).collect(),
         undo: p.undo_name().map(str::to_string),
         redo: p.redo_name().map(str::to_string),
+        snow_line_used: p.snow_line(),
     }
 }
 
@@ -225,6 +228,58 @@ fn tile_image(state: State<'_, Shared>, x: i32, z: i32, lod: u32) -> Result<Resp
     })
 }
 
+/// Heights for the 3D view: `nx` x `nz` columns `step` blocks apart, as little-endian
+/// 32-bit floats, row by row; NaN where there is no ground.
+#[tauri::command]
+fn heights(
+    state: State<'_, Shared>,
+    x0: i32,
+    z0: i32,
+    nx: usize,
+    nz: usize,
+    step: i32,
+) -> Result<Response, String> {
+    if nx * nz > 1 << 20 {
+        return Err("too many heights asked for at once".into());
+    }
+    with_project(&state, |p| {
+        let values = p
+            .sample_heights(x0, z0, nx, nz, step)
+            .map_err(|e| e.to_string())?;
+        Ok(Response::new(
+            values
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        ))
+    })
+}
+
+/// Blocks for the 3D view: for each column of the area, row by row, 4 bytes: the top
+/// block's y (16-bit, little-endian; -32768 without ground), the kind of ground, and 0.
+#[tauri::command]
+fn surface(
+    state: State<'_, Shared>,
+    x0: i32,
+    z0: i32,
+    w: usize,
+    h: usize,
+) -> Result<Response, String> {
+    if w * h > 512 * 512 {
+        return Err("too many columns asked for at once".into());
+    }
+    with_project(&state, |p| {
+        let columns = p.surface(x0, z0, w, h).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(columns.len() * 4);
+        for c in columns {
+            let (top, kind) = c.map_or((i16::MIN, 0), |(top, kind)| (top as i16, kind));
+            out.extend_from_slice(&top.to_le_bytes());
+            out.extend_from_slice(&[kind, 0]);
+        }
+        Ok(Response::new(out))
+    })
+}
+
 #[tauri::command]
 fn height_at(state: State<'_, Shared>, x: i32, z: i32) -> Result<Option<f32>, String> {
     with_project(&state, |p| p.height(x, z).map_err(|e| e.to_string()))
@@ -382,6 +437,8 @@ pub fn run() {
             set_settings,
             tile_image,
             height_at,
+            heights,
+            surface,
             begin_stroke,
             dabs,
             end_stroke,

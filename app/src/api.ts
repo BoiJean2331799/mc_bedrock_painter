@@ -18,6 +18,8 @@ export interface Info {
   tiles: [number, number][];
   undo: string | null;
   redo: string | null;
+  /** The snow line used for colours: the one set, or the one worked out from the sea. */
+  snow_line_used: number;
 }
 
 export interface HeightmapInfo {
@@ -79,6 +81,11 @@ export const api = {
   endStroke: () => invoke<Info>("end_stroke"),
   undo: () => invoke<Info>("undo"),
   redo: () => invoke<Info>("redo"),
+  /** Heights (f32, NaN where empty) on a grid of nx by nz points, `step` blocks apart. */
+  heights: (x0: number, z0: number, nx: number, nz: number, step: number) =>
+    invoke<ArrayBuffer>("heights", { x0, z0, nx, nz, step }),
+  /** 4 bytes per column: top block (i16, -32768 when empty), kind of ground, 0. */
+  surface: (x0: number, z0: number, w: number, h: number) => invoke<ArrayBuffer>("surface", { x0, z0, w, h }),
   exportWorld: (path: string, folder: boolean) => invoke<ExportReport>("export_world", { path, folder }),
 };
 

@@ -37,6 +37,8 @@ export class MapView {
   private frame = 0;
   private dirty = true;
   private generation = 0;
+  /** Called after each draw, so the 3D view can follow the map. */
+  onDraw: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -48,6 +50,7 @@ export class MapView {
       if (this.dirty) {
         this.dirty = false;
         this.draw();
+        this.onDraw?.();
       }
       requestAnimationFrame(loop);
     };
@@ -118,6 +121,13 @@ export class MapView {
       this.scale = clamp(s, MIN_SCALE, MAX_SCALE);
     }
     this.redraw();
+  }
+
+  /** The part of the world on screen, in blocks. */
+  visible(): { x0: number; z0: number; x1: number; z1: number } {
+    const a = this.toWorld(0, 0);
+    const b = this.toWorld(this.canvas.clientWidth, this.canvas.clientHeight);
+    return { x0: a.x, z0: a.z, x1: b.x, z1: b.z };
   }
 
   toWorld(sx: number, sy: number): { x: number; z: number } {

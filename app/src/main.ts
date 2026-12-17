@@ -3,12 +3,49 @@ import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorText, type Dab, type Info, type Mode, type Tool } from "./api";
 import { MapView, clamp } from "./map";
+import type { View3D } from "./view3d";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const map = new MapView($<HTMLCanvasElement>("map"));
 let info: Info | null = null;
 let busy = false;
+
+// ---- 3D view ----
+
+const view3dWrap = $("view3d");
+let view3d: View3D | null = null;
+let view3dOpen = false;
+
+/** Opens or closes the 3D view. three.js loads the first time, so the window starts fast. */
+async function set3D(open: boolean) {
+  if (open && !view3d) {
+    try {
+      const { View3D } = await import("./view3d");
+      view3dWrap.hidden = false;
+      view3d = new View3D(view3dWrap);
+    } catch (e) {
+      say(`The 3D view can't start on this computer: ${errorText(e)}`);
+      return;
+    }
+    view3d.setBlocks($<HTMLInputElement>("blocks").checked);
+  }
+  view3dOpen = open;
+  view3dWrap.hidden = !open;
+  document.querySelector("main")!.classList.toggle("with-3d", open);
+  $("btn-3d").classList.toggle("active", open);
+  if (info) view3d?.setColours(info.settings.sea_level, info.snow_line_used);
+  view3d?.setOpen(open);
+  map.redraw();
+}
+map.onDraw = () => {
+  if (view3dOpen) view3d?.follow(map.visible(), map.bounds());
+};
+$("btn-3d").addEventListener("click", () => void set3D(!view3dOpen));
+$("btn-3d-reset").addEventListener("click", () => view3d?.frame());
+$<HTMLInputElement>("blocks").addEventListener("change", (e) => {
+  view3d?.setBlocks((e.target as HTMLInputElement).checked);
+});
 
 // ---- Brush settings ----
 
@@ -80,9 +117,10 @@ function say(text: string) {
 
 function update(next: Info | null) {
   info = next;
+  if (info) view3d?.setColours(info.settings.sea_level, info.snow_line_used);
   const open = info !== null;
   $("empty").hidden = open;
-  for (const id of ["btn-save", "btn-save-as", "btn-export", "btn-fit"]) {
+  for (const id of ["btn-save", "btn-save-as", "btn-export", "btn-fit", "btn-3d"]) {
     $<HTMLButtonElement>(id).disabled = !open || busy;
   }
   for (const id of ["btn-new", "btn-open"]) $<HTMLButtonElement>(id).disabled = busy;
@@ -131,6 +169,7 @@ async function okToDiscard(): Promise<boolean> {
 function loaded(next: Info) {
   update(next);
   map.setTiles(next.tiles);
+  view3d?.reset();
   map.fit();
 }
 
@@ -327,6 +366,7 @@ async function undo() {
   try {
     update(await api.undo());
     map.invalidateAll();
+    view3d?.refreshAll();
   } catch (e) {
     say(errorText(e));
   }
@@ -336,6 +376,7 @@ async function redo() {
   try {
     update(await api.redo());
     map.invalidateAll();
+    view3d?.refreshAll();
   } catch (e) {
     say(errorText(e));
   }
@@ -379,7 +420,9 @@ function pump() {
     try {
       while (pending.length) {
         const batch = pending.splice(0).map((d) => ({ ...d, target: strokeTarget }));
-        map.invalidate(await api.dabs(batch));
+        const changed = await api.dabs(batch);
+        map.invalidate(changed);
+        view3d?.tilesChanged(changed);
       }
     } finally {
       pumping = false;
@@ -536,7 +579,7 @@ function showZoom() {
 window.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
   const target = e.target as HTMLElement;
-  if (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "range") return;
+  if (target.tagName === "INPUT" && !["range", "checkbox"].includes((target as HTMLInputElement).type)) return;
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   if (mod && k === "z") {
@@ -568,6 +611,12 @@ window.addEventListener("keydown", (e) => {
     setRadius(radius() / 1.25);
   } else if (e.key === "]") {
     setRadius(Math.max(radius() + 1, radius() * 1.25));
+  } else if (k === "v" && info) {
+    void set3D(!view3dOpen);
+  } else if (k === "b" && view3dOpen) {
+    const box = $<HTMLInputElement>("blocks");
+    box.checked = !box.checked;
+    view3d?.setBlocks(box.checked);
   } else if (k === "f") {
     map.fit();
     showZoom();

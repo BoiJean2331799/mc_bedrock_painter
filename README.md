@@ -4,9 +4,9 @@ A terrain painter for **Minecraft Bedrock Edition**, like WorldPainter but writi
 worlds directly. Bedrock add-ons can't change the shape of terrain, so the way to get a
 hand-shaped world on Bedrock is to build the world file itself.
 
-**Status:** phase 4 of the plan. The **Bedrock Painter** app opens a window with a map you can
-paint on: raise, lower, smooth, flatten and add noise, with undo and redo, then export a
-Bedrock world. Under it, a Rust library writes Bedrock worlds and the `bpaint`
+**Status:** phase 5 of the plan. The **Bedrock Painter** app opens a window with a map you can
+paint on: raise, lower, smooth, flatten and add noise, with undo and redo, a 3D view beside the
+map that updates while you paint, then export a Bedrock world. Under it, a Rust library writes Bedrock worlds and the `bpaint`
 command-line tool turns heightmap images into terrain.
 
 ## The app
@@ -33,7 +33,11 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      **Flatten** levels to the height where the stroke started; **Noise** adds rough bumps.
    - **Size** is the brush radius in blocks; **Strength** is how much each dab changes.
 3. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
-4. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
+4. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
+   move and zoom, and changes while you paint. Drag in it to turn, right-drag to move, scroll
+   to zoom. **Blocks near the middle** shows the 128 × 128 blocks around the middle as
+   Minecraft-style blocks (grass, dirt, sand, gravel, stone, snow; flat colours, no textures).
+5. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
    folder for a server, with the world name, game mode, sea level and snow line.
 
 | Keys | |
@@ -44,6 +48,8 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 | 1 to 5 | Raise, lower, smooth, flatten, noise |
 | [ and ] | Smaller or bigger brush |
 | F, + and − | Show the whole map, zoom in, zoom out |
+| V | Show or hide the 3D view |
+| B | Blocks near the middle of the 3D view, on or off |
 
 The map is coloured by height (sand, grass, rock, snow; blue under the sea) and shaded as if
 lit from the north-west. Starting the app with a `.bpaint` file's path, such as

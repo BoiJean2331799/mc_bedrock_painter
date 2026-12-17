@@ -10,6 +10,7 @@
 //!   tiles load the first time they are read, so large maps open at once.
 
 pub mod brush;
+pub mod preview;
 pub mod render;
 pub mod tile;
 
@@ -634,14 +635,7 @@ impl Project {
     /// Builds the Bedrock world.
     pub fn to_world(&mut self) -> Result<(World, Report)> {
         let grid = self.grid()?;
-        let settings = terrain::Settings {
-            name: self.settings.name.clone(),
-            sea_level: self.settings.sea_level,
-            snow_line: self.settings.snow_line,
-            game_mode: self.settings.game_mode.into(),
-            ..terrain::Settings::default()
-        };
-        terrain::generate_grid(&grid, &settings).map_err(Error::Format)
+        terrain::generate_grid(&grid, &self.export_settings()).map_err(Error::Format)
     }
 }
 

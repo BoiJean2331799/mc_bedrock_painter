@@ -1,0 +1,489 @@
+//! An in-memory world that can be saved as a Bedrock world folder or `.mcworld` file.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use crate::block::Block;
+use crate::keys::{self, Dimension, Tag as KeyTag};
+use crate::level_dat::{self, GameMode, LevelSettings};
+use crate::subchunk::{self, Layer};
+
+/// The Overworld's lowest and highest block.
+pub const MIN_Y: i32 = -64;
+pub const MAX_Y: i32 = 319;
+const MIN_SUBCHUNK: i32 = MIN_Y >> 4; // -4
+const MAX_SUBCHUNK: i32 = MAX_Y >> 4; // 19
+
+/// Chunk format 42, used since 1.21.120.
+pub const CHUNK_VERSION: u8 = 42;
+
+/// Biome ids used by this crate. Bedrock stores biomes as numbers.
+pub mod biomes {
+    pub const OCEAN: i32 = 0;
+    pub const PLAINS: i32 = 1;
+    pub const FOREST: i32 = 4;
+    pub const BEACH: i32 = 16;
+}
+
+/// One block id per cell, in Bedrock's x, z, y order. 0 is always air.
+type Section = Box<[u16; 4096]>;
+
+#[derive(Clone, Default)]
+struct Chunk {
+    sections: BTreeMap<i8, Section>,
+    biome: Option<i32>,
+}
+
+/// Why a world could not be saved.
+#[derive(Debug)]
+pub enum SaveError {
+    Io(std::io::Error),
+    Database(String),
+    /// The target already exists; we never write over something.
+    Exists(PathBuf),
+    Empty,
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SaveError::Io(e) => write!(f, "file error: {e}"),
+            SaveError::Database(e) => write!(f, "LevelDB error: {e}"),
+            SaveError::Exists(p) => write!(f, "{} already exists; pick a new name", p.display()),
+            SaveError::Empty => write!(f, "the world has no blocks"),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+impl From<std::io::Error> for SaveError {
+    fn from(e: std::io::Error) -> Self {
+        SaveError::Io(e)
+    }
+}
+
+impl From<zip::result::ZipError> for SaveError {
+    fn from(e: zip::result::ZipError) -> Self {
+        SaveError::Io(std::io::Error::other(e))
+    }
+}
+
+/// A world being built. Blocks are set by id; ids come from [`World::id`].
+pub struct World {
+    pub name: String,
+    pub game_mode: GameMode,
+    pub seed: i64,
+    /// Where players appear. When unset, the middle of the world, on top of the ground.
+    pub spawn: Option<(i32, i32, i32)>,
+    registry: Vec<Block>,
+    ids: HashMap<String, u16>,
+    chunks: BTreeMap<(i32, i32), Chunk>,
+}
+
+impl World {
+    pub fn new(name: &str) -> Self {
+        let air = Block::air();
+        let mut ids = HashMap::new();
+        ids.insert(air.key(), 0);
+        World {
+            name: name.to_string(),
+            game_mode: GameMode::Creative,
+            seed: 0,
+            spawn: None,
+            registry: vec![air],
+            ids,
+            chunks: BTreeMap::new(),
+        }
+    }
+
+    /// The id of a block state, adding it when new.
+    pub fn id(&mut self, block: &Block) -> u16 {
+        let key = block.key();
+        if let Some(&id) = self.ids.get(&key) {
+            return id;
+        }
+        let id = u16::try_from(self.registry.len()).expect("at most 65536 distinct block states");
+        self.registry.push(block.clone());
+        self.ids.insert(key, id);
+        id
+    }
+
+    pub fn block(&self, id: u16) -> &Block {
+        &self.registry[usize::from(id)]
+    }
+
+    /// Sets one block. Blocks above or below the build limits are ignored.
+    pub fn set(&mut self, x: i32, y: i32, z: i32, id: u16) {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return;
+        }
+        let chunk = self.chunks.entry((x >> 4, z >> 4)).or_default();
+        let section_y = (y >> 4) as i8;
+        let index = subchunk::index((x & 15) as usize, (y & 15) as usize, (z & 15) as usize);
+        if id == 0 && !chunk.sections.contains_key(&section_y) {
+            return;
+        }
+        chunk
+            .sections
+            .entry(section_y)
+            .or_insert_with(|| Box::new([0; 4096]))[index] = id;
+    }
+
+    /// The block id at a position (0, air, where nothing was set).
+    pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return 0;
+        }
+        self.chunks
+            .get(&(x >> 4, z >> 4))
+            .and_then(|c| c.sections.get(&((y >> 4) as i8)))
+            .map_or(0, |s| {
+                s[subchunk::index((x & 15) as usize, (y & 15) as usize, (z & 15) as usize)]
+            })
+    }
+
+    /// Fills a column from `from_y` to `to_y`, both included.
+    pub fn fill_column(&mut self, x: i32, z: i32, from_y: i32, to_y: i32, id: u16) {
+        for y in from_y.max(MIN_Y)..=to_y.min(MAX_Y) {
+            self.set(x, y, z, id);
+        }
+    }
+
+    /// Sets the biome of a whole chunk.
+    pub fn set_chunk_biome(&mut self, chunk_x: i32, chunk_z: i32, biome: i32) {
+        self.chunks.entry((chunk_x, chunk_z)).or_default().biome = Some(biome);
+    }
+
+    /// The highest non-air block of a column.
+    pub fn top_y(&self, x: i32, z: i32) -> Option<i32> {
+        let chunk = self.chunks.get(&(x >> 4, z >> 4))?;
+        for (&sy, section) in chunk.sections.iter().rev() {
+            for y in (0..16).rev() {
+                if section[subchunk::index((x & 15) as usize, y, (z & 15) as usize)] != 0 {
+                    return Some(i32::from(sy) * 16 + y as i32);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Smallest and largest block x and z of all chunks.
+    pub fn bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        let (min_x, max_x, min_z, max_z) = self.chunks.keys().fold(
+            (i32::MAX, i32::MIN, i32::MAX, i32::MIN),
+            |(a, b, c, d), &(cx, cz)| (a.min(cx), b.max(cx), c.min(cz), d.max(cz)),
+        );
+        (min_x <= max_x).then(|| (min_x * 16, max_x * 16 + 15, min_z * 16, max_z * 16 + 15))
+    }
+
+    fn spawn_point(&self) -> (i32, i32, i32) {
+        if let Some(spawn) = self.spawn {
+            return spawn;
+        }
+        let (x0, x1, z0, z1) = self.bounds().unwrap_or((0, 15, 0, 15));
+        let (x, z) = ((x0 + x1) / 2, (z0 + z1) / 2);
+        let y = self.top_y(x, z).map_or(64, |y| y + 1);
+        (x, y, z)
+    }
+
+    /// Every LevelDB record of one chunk.
+    fn chunk_records(&self, cx: i32, cz: i32, chunk: &Chunk) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let ow = Dimension::Overworld;
+        let mut records = vec![
+            (
+                keys::chunk_key(cx, cz, ow, KeyTag::Version, None),
+                vec![CHUNK_VERSION],
+            ),
+            (
+                keys::chunk_key(cx, cz, ow, KeyTag::FinalizedState, None),
+                2i32.to_le_bytes().to_vec(),
+            ),
+            (
+                keys::chunk_key(cx, cz, ow, KeyTag::Data3D, None),
+                self.data3d(cx, cz, chunk),
+            ),
+        ];
+        for (&sy, section) in &chunk.sections {
+            if section.iter().all(|&id| id == 0) {
+                continue;
+            }
+            // The global ids become a small palette local to this subchunk; air first.
+            let mut palette = vec![Block::air()];
+            let mut local: HashMap<u16, u16> = HashMap::from([(0, 0)]);
+            let indices = section
+                .iter()
+                .map(|&id| {
+                    *local.entry(id).or_insert_with(|| {
+                        palette.push(self.registry[usize::from(id)].clone());
+                        (palette.len() - 1) as u16
+                    })
+                })
+                .collect();
+            let bytes = subchunk::encode(sy, &Layer { palette, indices });
+            records.push((
+                keys::chunk_key(cx, cz, ow, KeyTag::SubChunkPrefix, Some(sy)),
+                bytes,
+            ));
+        }
+        records
+    }
+
+    /// Data3D: 256 heights (one per column, x + z * 16, counted from the bottom of the world),
+    /// then one biome storage per subchunk from the bottom up.
+    fn data3d(&self, cx: i32, cz: i32, chunk: &Chunk) -> Vec<u8> {
+        let mut out = Vec::with_capacity(512 + 32);
+        for z in 0..16 {
+            for x in 0..16 {
+                let height = self
+                    .top_y(cx * 16 + x, cz * 16 + z)
+                    .map_or(0, |top| top + 1 - MIN_Y);
+                out.extend_from_slice(&(height as i16).to_le_bytes());
+            }
+        }
+        let biome = chunk.biome.unwrap_or(biomes::PLAINS);
+        // First subchunk: one biome everywhere, written as a 0-bit storage with the
+        // runtime flag set, then the biome id.
+        out.push(1);
+        out.extend_from_slice(&biome.to_le_bytes());
+        // Every subchunk above it: 0xFF means "same as the one below".
+        out.extend(std::iter::repeat_n(
+            0xFF,
+            (MAX_SUBCHUNK - MIN_SUBCHUNK) as usize,
+        ));
+        out
+    }
+
+    fn settings(&self) -> LevelSettings {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        LevelSettings {
+            name: self.name.clone(),
+            spawn: self.spawn_point(),
+            game_mode: self.game_mode,
+            seed: self.seed,
+            last_played: now,
+        }
+    }
+
+    /// Saves the world as a folder: `level.dat`, `levelname.txt` and `db/`.
+    /// This folder can go straight into a Bedrock Dedicated Server's `worlds` folder.
+    pub fn save_folder(&self, dir: &Path) -> Result<(), SaveError> {
+        if self.chunks.is_empty() {
+            return Err(SaveError::Empty);
+        }
+        if dir.exists() {
+            return Err(SaveError::Exists(dir.to_path_buf()));
+        }
+        fs::create_dir_all(dir)?;
+        let records = self
+            .chunks
+            .iter()
+            .flat_map(|(&(cx, cz), chunk)| self.chunk_records(cx, cz, chunk));
+        crate::db::write_all(&dir.join("db"), records)
+            .map_err(|e| SaveError::Database(e.to_string()))?;
+        fs::write(
+            dir.join("level.dat"),
+            level_dat::to_file_bytes(&self.settings()),
+        )?;
+        fs::write(dir.join("levelname.txt"), self.name.as_bytes())?;
+        Ok(())
+    }
+
+    /// Saves the world as a `.mcworld` file, which the game imports when opened.
+    pub fn save_mcworld(&self, file: &Path) -> Result<(), SaveError> {
+        if file.exists() {
+            return Err(SaveError::Exists(file.to_path_buf()));
+        }
+        let staging = file.with_extension("mcworld-staging");
+        if staging.exists() {
+            return Err(SaveError::Exists(staging));
+        }
+        self.save_folder(&staging)?;
+        let result = zip_folder(&staging, file);
+        fs::remove_dir_all(&staging)?;
+        result
+    }
+}
+
+/// Zips the contents of `dir` (not the folder itself) into `file`.
+fn zip_folder(dir: &Path, file: &Path) -> Result<(), SaveError> {
+    let mut zip = zip::ZipWriter::new(fs::File::create(file)?);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut stack = vec![dir.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    for path in files {
+        let name = path
+            .strip_prefix(dir)
+            .expect("inside the folder")
+            .to_string_lossy()
+            .replace('\\', "/");
+        zip.start_file(name, options)?;
+        zip.write_all(&fs::read(&path)?)?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+/// Reads a saved world folder back and describes it: settings, chunks and block counts.
+/// Every subchunk is decoded, so a damaged one shows up as an error.
+pub fn inspect(dir: &Path) -> Result<String, String> {
+    use rusty_leveldb::LdbIterator;
+    use std::fmt::Write as _;
+
+    let level = fs::read(dir.join("level.dat")).map_err(|e| format!("level.dat: {e}"))?;
+    if level.len() < 8 {
+        return Err("level.dat is too short".into());
+    }
+    let (_, root, _) = crate::nbt::read_root(&level[8..]).map_err(|e| e.to_string())?;
+    let root = crate::nbt::Tag::Compound(root);
+    let mut out = String::new();
+    let get_int = |k: &str| match root.get(k) {
+        Some(crate::nbt::Tag::Int(v)) => *v,
+        _ => 0,
+    };
+    if let Some(crate::nbt::Tag::String(name)) = root.get("LevelName") {
+        let _ = writeln!(out, "Name: {name}");
+    }
+    let _ = writeln!(
+        out,
+        "Spawn: {} {} {}",
+        get_int("SpawnX"),
+        get_int("SpawnY"),
+        get_int("SpawnZ")
+    );
+
+    let mut db = crate::db::open(&dir.join("db")).map_err(|e| e.to_string())?;
+    let mut iter = db.new_iter().map_err(|e| e.to_string())?;
+    let mut chunks = std::collections::BTreeSet::new();
+    let mut subchunks = 0usize;
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    while let Some((key, value)) = iter.next() {
+        if key.len() == 10 && key[8] == KeyTag::SubChunkPrefix as u8 {
+            let cx = i32::from_le_bytes(key[0..4].try_into().unwrap());
+            let cz = i32::from_le_bytes(key[4..8].try_into().unwrap());
+            let (stored_y, layers) = subchunk::decode(&value)
+                .map_err(|e| format!("subchunk {cx},{cz},{}: {e}", key[9] as i8))?;
+            if stored_y != Some(key[9] as i8) {
+                return Err(format!(
+                    "subchunk {cx},{cz} stores y {stored_y:?} under key y {}",
+                    key[9] as i8
+                ));
+            }
+            subchunks += 1;
+            for i in &layers[0].indices {
+                let block = &layers[0].palette[usize::from(*i)];
+                if !block.is_air() {
+                    *counts.entry(block.name.clone()).or_default() += 1;
+                }
+            }
+        }
+        if key.len() == 9 && key[8] == KeyTag::Version as u8 {
+            chunks.insert((
+                i32::from_le_bytes(key[0..4].try_into().unwrap()),
+                i32::from_le_bytes(key[4..8].try_into().unwrap()),
+            ));
+        }
+    }
+    let _ = writeln!(out, "Chunks: {}", chunks.len());
+    let _ = writeln!(out, "Subchunks: {subchunks}");
+    for (name, n) in counts {
+        let _ = writeln!(out, "  {name}: {n}");
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks;
+
+    fn temp(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("bpaint-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        let _ = fs::remove_file(&p);
+        p
+    }
+
+    #[test]
+    fn set_get_and_top() {
+        let mut w = World::new("t");
+        let stone = w.id(&blocks::stone());
+        w.fill_column(-1, -17, -64, 70, stone);
+        assert_eq!(w.get(-1, 70, -17), stone);
+        assert_eq!(w.get(-1, 71, -17), 0);
+        assert_eq!(w.top_y(-1, -17), Some(70));
+        assert_eq!(w.id(&blocks::stone()), stone, "same state, same id");
+    }
+
+    #[test]
+    fn save_and_inspect() {
+        let mut w = World::new("Saved");
+        let grass = w.id(&blocks::grass_block());
+        let dirt = w.id(&blocks::dirt());
+        for x in 0..32 {
+            for z in 0..32 {
+                w.fill_column(x, z, -64, 63, dirt);
+                w.set(x, 64, z, grass);
+            }
+        }
+        let dir = temp("save");
+        w.save_folder(&dir).unwrap();
+        let report = inspect(&dir).unwrap();
+        assert!(report.contains("Name: Saved"), "{report}");
+        assert!(report.contains("Chunks: 4"), "{report}");
+        assert!(report.contains("minecraft:grass_block: 1024"), "{report}");
+        // 32 x 32 columns of 128 dirt blocks.
+        assert!(report.contains("minecraft:dirt: 131072"), "{report}");
+        // Saving again to the same place is refused.
+        assert!(matches!(w.save_folder(&dir), Err(SaveError::Exists(_))));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mcworld_is_a_zip_with_the_world_files() {
+        let mut w = World::new("Zip");
+        let stone = w.id(&blocks::stone());
+        w.set(0, 0, 0, stone);
+        let file = temp("zip").with_extension("mcworld");
+        w.save_mcworld(&file).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len())
+            .map(|i| zip.by_index(i).unwrap().name().unwrap().to_string())
+            .collect();
+        assert!(names.contains(&"level.dat".to_string()), "{names:?}");
+        assert!(names.contains(&"levelname.txt".to_string()), "{names:?}");
+        assert!(
+            names.iter().any(|n| n.starts_with("db/CURRENT")),
+            "{names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with("db/") && n.ends_with(".ldb")),
+            "{names:?}"
+        );
+        assert!(!file.with_extension("mcworld-staging").exists());
+        fs::remove_file(&file).unwrap();
+    }
+}

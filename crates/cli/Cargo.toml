@@ -1,0 +1,8 @@
+[package]
+name = "bpaint"
+version = "0.1.0"
+edition = "2024"
+description = "Command-line tool for mc_bedrock_painter"
+
+[dependencies]
+bedrock = { path = "../bedrock" }

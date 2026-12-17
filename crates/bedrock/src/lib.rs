@@ -1,0 +1,25 @@
+//! Writes Minecraft Bedrock Edition worlds.
+//!
+//! The pieces, from the bottom up:
+//! - [`nbt`]: little-endian NBT, used by level.dat and block palettes
+//! - [`block`]: block states (name and states)
+//! - [`subchunk`]: 16 x 16 x 16 cubes of blocks, palette and packed indices
+//! - [`keys`]: LevelDB keys of chunk records
+//! - [`db`]: LevelDB with Bedrock's compressors
+//! - [`level_dat`]: world settings
+//! - [`world`]: an in-memory world you fill with blocks and save
+//!
+//! The format details follow the Minecraft Wiki's "Bedrock Edition level format" page and
+//! Arnis (Apache-2.0, github.com/louis-e/arnis), whose Bedrock writer is tested in game.
+
+pub mod block;
+pub mod db;
+pub mod keys;
+pub mod level_dat;
+pub mod nbt;
+pub mod subchunk;
+pub mod world;
+
+pub use block::{Block, blocks};
+pub use level_dat::GameMode;
+pub use world::{SaveError, World};

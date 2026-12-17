@@ -1,0 +1,14 @@
+[package]
+name = "bedrock"
+version = "0.1.0"
+edition = "2024"
+description = "Writes Minecraft Bedrock worlds: little-endian NBT, subchunks, LevelDB and .mcworld"
+
+[dependencies]
+flate2 = "1.1"
+rusty-leveldb = "4.0"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+# An independent reader, used only in tests to check that what we write can be read back.
+bedrock-world = { version = "0.3.5", default-features = false, features = ["backend-bedrock-leveldb"] }

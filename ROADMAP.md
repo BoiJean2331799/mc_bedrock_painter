@@ -1,0 +1,61 @@
+# Roadmap
+
+Steps marked (you) need a real server or console. Tasks 1 to 23 are the first usable version.
+
+## Phase 0: Set up
+1. [x] Rust workspace with a library and a command-line tool
+2. [ ] Pin one Bedrock version and load block names and states from a data file
+3. [x] Unit tests and a build check on every change (GitHub Actions)
+
+## Phase 1: Hello Bedrock (command line)
+4. [x] LevelDB writer with Bedrock's raw-deflate compression
+5. [x] Subchunk encoder (format 9) with round-trip tests and an independent reader check
+6. [x] Chunk records: Version, Data3D, FinalizedState
+7. [x] level.dat writer
+8. [x] `.mcworld` export
+9. [x] `bpaint hello`: test world with one hill
+10. [ ] (you) Load it on the Bedrock server and walk on it from the PS5
+
+## Phase 2: Heightmap import
+11. [ ] Read 8 and 16-bit PNG heightmaps, show the value range, scale with smoothing
+12. [ ] Sea level water and surface rules
+13. [ ] Parallel export; test a 1024 x 1024 island
+14. [ ] (you) Load the island on the server
+
+## Phase 3: Project data
+15. [ ] Tile store on disk (128 x 128 tiles), fixed-point height, layer masks
+16. [ ] Undo and redo
+17. [ ] Versioned project file
+
+## Phase 4: The app window
+18. [ ] Tauri 2 app, Vite + TypeScript front end
+19. [ ] 2D map canvas with pan and zoom
+20. [ ] Brushes: raise, lower, smooth, flatten, noise
+21. [ ] Export dialog
+
+## Phase 5: 3D preview
+22. [ ] three.js height mesh that updates while painting
+23. [ ] Block view near the camera (flat colours or textures from your own resource pack)
+
+## Phase 6: Layers
+24. [ ] Terrain type palette
+25. [ ] Biome painting
+26. [ ] Trees and plants
+
+## Phase 7: Erosion
+27. [ ] Hydraulic erosion with live preview
+28. [ ] Thermal erosion
+
+## Phase 8: Structures
+29. [ ] `.mcstructure` reader
+30. [ ] Placement with ground snapping and flattening
+
+## Phase 9: Your add-on
+31. [ ] Custom blocks from a behavior pack
+32. [ ] Attach behavior and resource packs to the world
+33. [ ] (you) Test the RPG world with the spell add-on
+
+## Phase 10: Big maps and polish
+34. [ ] Re-export only changed chunks
+35. [ ] Cave and overhang volume layers
+36. [ ] Installers for Windows and Mac

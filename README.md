@@ -4,8 +4,8 @@ A terrain painter for **Minecraft Bedrock Edition**, like WorldPainter but writi
 worlds directly. Bedrock add-ons can't change the shape of terrain, so the way to get a
 hand-shaped world on Bedrock is to build the world file itself.
 
-**Status:** phase 1 of the plan, a Rust library that writes Bedrock worlds and a small
-command-line tool. The painting app comes later.
+**Status:** phase 2 of the plan. A Rust library writes Bedrock worlds, and the `bpaint`
+command-line tool turns heightmap images into terrain. The painting app comes later.
 
 ## Try it
 
@@ -23,6 +23,46 @@ painted area the world is empty (void).
 
 Options: `--chunks N` (1 to 64), `--name NAME`, `--survival` (default is creative).
 
+## Import a heightmap
+
+A heightmap is a grey image where brighter means higher. Each pixel becomes one column of
+the world, and the middle of the image lands on x = 0, z = 0.
+
+```
+cargo run --release -p bpaint -- island island.png --size 1024 --seed 1
+cargo run --release -p bpaint -- info island.png
+cargo run --release -p bpaint -- import island.png --mcworld island.mcworld --name "Painter Island"
+```
+
+`island` draws a test island, so you can try this without a heightmap of your own. `info`
+prints the image's size, bit depth and value range. `import` builds the world:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--min-y Y`, `--max-y Y` | 30, 140 | Block heights of the darkest and brightest pixel |
+| `--keep-range` | off | Map 0 and the image type's top value (255 or 65,535) to `--min-y` and `--max-y`, instead of the image's own darkest and brightest pixel |
+| `--sea-level Y` | 62 | Water fills every column up to this height |
+| `--snow-line Y` | 3/4 of the way from sea to `--max-y` | Ground this high is snow |
+| `--scale F` or `--size WxH` | none | Resize first: bilinear when growing, averaging when shrinking |
+| `--blur R` | 0 | Smooth the heights; 8-bit images often need 1 or 2 to hide steps |
+| `--out DIR` or `--mcworld FILE` | `imported_world` folder | Where to save |
+| `--name NAME`, `--survival` | file name, creative | World name and game mode |
+
+16-bit grey PNGs give the smoothest slopes. 8-bit and colour PNGs work too; colour is read as
+the average of red, green and blue.
+
+Surface rules, from the column's height and its slope to the four next to it:
+
+- under deep water (12 blocks or more): gravel; under shallow water: sand
+- up to 2 blocks above the sea: beach sand
+- 3 or more blocks above or below a neighbour: bare stone
+- above the snow line: snow
+- everywhere else: grass on 3 blocks of dirt
+
+All columns sit on stone with bedrock at the bottom. Each chunk gets the ocean, beach or
+plains biome, whichever covers most of it. A 1024 x 1024 island builds and saves in about
+2 seconds on 4 cores, using about 200 MB of memory.
+
 ## Load it on a Bedrock Dedicated Server
 
 1. Stop the server.
@@ -38,6 +78,7 @@ On a Windows PC with Minecraft installed, double-clicking a `.mcworld` imports i
 
 ```
 crates/bedrock   library: NBT, subchunks, LevelDB, level.dat, World
+crates/terrain   heightmaps, surface rules, parallel generation, test island
 crates/cli       bpaint command-line tool
 ```
 
@@ -52,7 +93,8 @@ The library writes:
 
 `cargo test` runs unit tests plus a check that reads our output with
 [bedrock-world](https://crates.io/crates/bedrock-world), an independent Bedrock reader with
-its own LevelDB code. It confirms blocks, heights and level.dat come back as written.
+its own LevelDB code. It confirms blocks, heights and level.dat come back as written, both
+for a hand-built world and for an imported island with water.
 
 ## Credits
 

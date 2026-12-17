@@ -22,4 +22,4 @@ pub mod world;
 
 pub use block::{Block, blocks};
 pub use level_dat::GameMode;
-pub use world::{SaveError, World};
+pub use world::{Chunk, SaveError, World};

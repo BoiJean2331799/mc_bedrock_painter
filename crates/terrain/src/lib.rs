@@ -1,0 +1,14 @@
+//! Turns a heightmap into Bedrock terrain.
+//!
+//! - [`heightmap`]: reads 8 and 16-bit PNG heightmaps, reports their range and rescales them
+//! - [`surface`]: decides what each column is made of (grass, sand, stone, snow, water)
+//! - [`generate`]: builds the world, one chunk per task, on every core
+//! - [`island`]: draws a test island heightmap, so the tool can be tried without one
+
+pub mod generate;
+pub mod heightmap;
+pub mod island;
+pub mod surface;
+
+pub use generate::{Settings, generate};
+pub use heightmap::Heightmap;

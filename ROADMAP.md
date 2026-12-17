@@ -14,12 +14,12 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 7. [x] level.dat writer
 8. [x] `.mcworld` export
 9. [x] `bpaint hello`: test world with one hill
-10. [ ] (you) Load it on the Bedrock server and walk on it from the PS5
+10. [x] (you) Load it on the Bedrock server and walk on it from the PS5
 
 ## Phase 2: Heightmap import
-11. [ ] Read 8 and 16-bit PNG heightmaps, show the value range, scale with smoothing
-12. [ ] Sea level water and surface rules
-13. [ ] Parallel export; test a 1024 x 1024 island
+11. [x] Read 8 and 16-bit PNG heightmaps, show the value range, scale with smoothing
+12. [x] Sea level water and surface rules
+13. [x] Parallel export; test a 1024 x 1024 island
 14. [ ] (you) Load the island on the server
 
 ## Phase 3: Project data

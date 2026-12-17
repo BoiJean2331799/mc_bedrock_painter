@@ -6,6 +6,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
+
 use crate::block::Block;
 use crate::keys::{self, Dimension, Tag as KeyTag};
 use crate::level_dat::{self, GameMode, LevelSettings};
@@ -28,13 +30,132 @@ pub mod biomes {
     pub const BEACH: i32 = 16;
 }
 
-/// One block id per cell, in Bedrock's x, z, y order. 0 is always air.
-type Section = Box<[u16; 4096]>;
+/// One subchunk: 16 x 16 x 16 block ids in Bedrock's x, z, y order. 0 is always air.
+/// A subchunk that holds one block everywhere (solid stone, open air) keeps one id
+/// instead of 4096, which keeps large worlds small in memory.
+#[derive(Clone)]
+enum Section {
+    Uniform(u16),
+    Full(Box<[u16; 4096]>),
+}
 
+impl Section {
+    fn get(&self, index: usize) -> u16 {
+        match self {
+            Section::Uniform(id) => *id,
+            Section::Full(ids) => ids[index],
+        }
+    }
+
+    fn set(&mut self, index: usize, id: u16) {
+        match self {
+            Section::Uniform(current) if *current == id => {}
+            Section::Uniform(current) => {
+                let mut ids = Box::new([*current; 4096]);
+                ids[index] = id;
+                *self = Section::Full(ids);
+            }
+            Section::Full(ids) => ids[index] = id,
+        }
+    }
+
+    /// Turns a full section that holds a single id back into a uniform one.
+    fn compact(&mut self) {
+        if let Section::Full(ids) = self {
+            let first = ids[0];
+            if ids.iter().all(|&id| id == first) {
+                *self = Section::Uniform(first);
+            }
+        }
+    }
+
+    fn is_air(&self) -> bool {
+        match self {
+            Section::Uniform(id) => *id == 0,
+            Section::Full(ids) => ids.iter().all(|&id| id == 0),
+        }
+    }
+
+    /// The highest non-air y (0 to 15) in one column of this section.
+    fn top_in_column(&self, x: usize, z: usize) -> Option<usize> {
+        match self {
+            Section::Uniform(0) => None,
+            Section::Uniform(_) => Some(15),
+            Section::Full(ids) => (0..16).rev().find(|&y| ids[subchunk::index(x, y, z)] != 0),
+        }
+    }
+}
+
+/// One chunk (16 x 16 columns) that can be built on its own, for example on another
+/// thread, and then added to a [`World`] with [`World::insert_chunk`].
+/// Coordinates inside a chunk run from 0 to 15; block ids come from [`World::id`].
 #[derive(Clone, Default)]
-struct Chunk {
+pub struct Chunk {
     sections: BTreeMap<i8, Section>,
     biome: Option<i32>,
+}
+
+impl Chunk {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets one block. `x` and `z` are 0 to 15; blocks outside the build limits are ignored.
+    pub fn set(&mut self, x: usize, y: i32, z: usize, id: u16) {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return;
+        }
+        let section_y = (y >> 4) as i8;
+        let index = subchunk::index(x, (y & 15) as usize, z);
+        match self.sections.get_mut(&section_y) {
+            Some(section) => section.set(index, id),
+            None if id == 0 => {}
+            None => {
+                let mut section = Section::Uniform(0);
+                section.set(index, id);
+                self.sections.insert(section_y, section);
+            }
+        }
+    }
+
+    pub fn get(&self, x: usize, y: i32, z: usize) -> u16 {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return 0;
+        }
+        self.sections
+            .get(&((y >> 4) as i8))
+            .map_or(0, |s| s.get(subchunk::index(x, (y & 15) as usize, z)))
+    }
+
+    /// Fills one column from `from_y` to `to_y`, both included.
+    pub fn fill_column(&mut self, x: usize, z: usize, from_y: i32, to_y: i32, id: u16) {
+        for y in from_y.max(MIN_Y)..=to_y.min(MAX_Y) {
+            self.set(x, y, z, id);
+        }
+    }
+
+    pub fn set_biome(&mut self, biome: i32) {
+        self.biome = Some(biome);
+    }
+
+    /// The highest non-air block of one column.
+    pub fn top_y(&self, x: usize, z: usize) -> Option<i32> {
+        self.sections.iter().rev().find_map(|(&sy, section)| {
+            section
+                .top_in_column(x, z)
+                .map(|y| i32::from(sy) * 16 + y as i32)
+        })
+    }
+
+    /// Stores sections that hold one block everywhere as a single id. Call this once a
+    /// chunk is built; [`World::insert_chunk`] does it for you.
+    pub fn compact(&mut self) {
+        for section in self.sections.values_mut() {
+            section.compact();
+        }
+        self.sections
+            .retain(|_, s| !matches!(s, Section::Uniform(0)));
+    }
 }
 
 /// Why a world could not be saved.
@@ -116,34 +237,29 @@ impl World {
         &self.registry[usize::from(id)]
     }
 
+    /// The id of a block state that is already known.
+    pub fn existing_id(&self, block: &Block) -> Option<u16> {
+        self.ids.get(&block.key()).copied()
+    }
+
     /// Sets one block. Blocks above or below the build limits are ignored.
     pub fn set(&mut self, x: i32, y: i32, z: i32, id: u16) {
-        if !(MIN_Y..=MAX_Y).contains(&y) {
+        if id == 0 && !self.chunks.contains_key(&(x >> 4, z >> 4)) {
             return;
         }
-        let chunk = self.chunks.entry((x >> 4, z >> 4)).or_default();
-        let section_y = (y >> 4) as i8;
-        let index = subchunk::index((x & 15) as usize, (y & 15) as usize, (z & 15) as usize);
-        if id == 0 && !chunk.sections.contains_key(&section_y) {
-            return;
-        }
-        chunk
-            .sections
-            .entry(section_y)
-            .or_insert_with(|| Box::new([0; 4096]))[index] = id;
+        self.chunks.entry((x >> 4, z >> 4)).or_default().set(
+            (x & 15) as usize,
+            y,
+            (z & 15) as usize,
+            id,
+        );
     }
 
     /// The block id at a position (0, air, where nothing was set).
     pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
-        if !(MIN_Y..=MAX_Y).contains(&y) {
-            return 0;
-        }
         self.chunks
             .get(&(x >> 4, z >> 4))
-            .and_then(|c| c.sections.get(&((y >> 4) as i8)))
-            .map_or(0, |s| {
-                s[subchunk::index((x & 15) as usize, (y & 15) as usize, (z & 15) as usize)]
-            })
+            .map_or(0, |c| c.get((x & 15) as usize, y, (z & 15) as usize))
     }
 
     /// Fills a column from `from_y` to `to_y`, both included.
@@ -158,17 +274,18 @@ impl World {
         self.chunks.entry((chunk_x, chunk_z)).or_default().biome = Some(biome);
     }
 
+    /// Adds a chunk built on its own, replacing any chunk already at that place.
+    /// Every id in it must come from this world's [`World::id`].
+    pub fn insert_chunk(&mut self, chunk_x: i32, chunk_z: i32, mut chunk: Chunk) {
+        chunk.compact();
+        self.chunks.insert((chunk_x, chunk_z), chunk);
+    }
+
     /// The highest non-air block of a column.
     pub fn top_y(&self, x: i32, z: i32) -> Option<i32> {
-        let chunk = self.chunks.get(&(x >> 4, z >> 4))?;
-        for (&sy, section) in chunk.sections.iter().rev() {
-            for y in (0..16).rev() {
-                if section[subchunk::index((x & 15) as usize, y, (z & 15) as usize)] != 0 {
-                    return Some(i32::from(sy) * 16 + y as i32);
-                }
-            }
-        }
-        None
+        self.chunks
+            .get(&(x >> 4, z >> 4))?
+            .top_y((x & 15) as usize, (z & 15) as usize)
     }
 
     pub fn chunk_count(&self) -> usize {
@@ -208,25 +325,32 @@ impl World {
             ),
             (
                 keys::chunk_key(cx, cz, ow, KeyTag::Data3D, None),
-                self.data3d(cx, cz, chunk),
+                Self::data3d(chunk),
             ),
         ];
         for (&sy, section) in &chunk.sections {
-            if section.iter().all(|&id| id == 0) {
+            if section.is_air() {
                 continue;
             }
             // The global ids become a small palette local to this subchunk; air first.
             let mut palette = vec![Block::air()];
-            let mut local: HashMap<u16, u16> = HashMap::from([(0, 0)]);
-            let indices = section
-                .iter()
-                .map(|&id| {
-                    *local.entry(id).or_insert_with(|| {
-                        palette.push(self.registry[usize::from(id)].clone());
-                        (palette.len() - 1) as u16
-                    })
-                })
-                .collect();
+            let indices = match section {
+                Section::Uniform(id) => {
+                    palette.push(self.registry[usize::from(*id)].clone());
+                    vec![1; 4096]
+                }
+                Section::Full(ids) => {
+                    let mut local: HashMap<u16, u16> = HashMap::from([(0, 0)]);
+                    ids.iter()
+                        .map(|&id| {
+                            *local.entry(id).or_insert_with(|| {
+                                palette.push(self.registry[usize::from(id)].clone());
+                                (palette.len() - 1) as u16
+                            })
+                        })
+                        .collect()
+                }
+            };
             let bytes = subchunk::encode(sy, &Layer { palette, indices });
             records.push((
                 keys::chunk_key(cx, cz, ow, KeyTag::SubChunkPrefix, Some(sy)),
@@ -238,13 +362,11 @@ impl World {
 
     /// Data3D: 256 heights (one per column, x + z * 16, counted from the bottom of the world),
     /// then one biome storage per subchunk from the bottom up.
-    fn data3d(&self, cx: i32, cz: i32, chunk: &Chunk) -> Vec<u8> {
+    fn data3d(chunk: &Chunk) -> Vec<u8> {
         let mut out = Vec::with_capacity(512 + 32);
         for z in 0..16 {
             for x in 0..16 {
-                let height = self
-                    .top_y(cx * 16 + x, cz * 16 + z)
-                    .map_or(0, |top| top + 1 - MIN_Y);
+                let height = chunk.top_y(x, z).map_or(0, |top| top + 1 - MIN_Y);
                 out.extend_from_slice(&(height as i16).to_le_bytes());
             }
         }
@@ -284,10 +406,12 @@ impl World {
             return Err(SaveError::Exists(dir.to_path_buf()));
         }
         fs::create_dir_all(dir)?;
-        let records = self
-            .chunks
-            .iter()
-            .flat_map(|(&(cx, cz), chunk)| self.chunk_records(cx, cz, chunk));
+        // Encoding is the slow part, so chunks are encoded on every core at once.
+        let chunks: Vec<_> = self.chunks.iter().collect();
+        let records: Vec<_> = chunks
+            .par_iter()
+            .flat_map_iter(|&(&(cx, cz), chunk)| self.chunk_records(cx, cz, chunk))
+            .collect();
         crate::db::write_all(&dir.join("db"), records)
             .map_err(|e| SaveError::Database(e.to_string()))?;
         fs::write(
@@ -434,6 +558,45 @@ mod tests {
         assert_eq!(w.get(-1, 71, -17), 0);
         assert_eq!(w.top_y(-1, -17), Some(70));
         assert_eq!(w.id(&blocks::stone()), stone, "same state, same id");
+    }
+
+    #[test]
+    fn built_chunks_are_compacted_and_saved() {
+        let mut w = World::new("Chunks");
+        let stone = w.id(&blocks::stone());
+        let grass = w.id(&blocks::grass_block());
+        let mut chunk = Chunk::new();
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.fill_column(x, z, -64, 63, stone);
+                chunk.set(x, 64, z, grass);
+            }
+        }
+        chunk.set(3, 100, 3, 0); // air in an empty section creates nothing
+        assert_eq!(chunk.sections.len(), 9);
+        w.insert_chunk(-2, 5, chunk);
+        let stored = &w.chunks[&(-2, 5)];
+        assert!(
+            stored
+                .sections
+                .values()
+                .take(8)
+                .all(|s| matches!(s, Section::Uniform(id) if *id == stone)),
+            "solid stone sections are stored as one id"
+        );
+        assert_eq!(w.top_y(-32, 80), Some(64));
+        assert_eq!(w.get(-20, 10, 83), stone);
+        // Writing into a uniform section turns it back into a full one.
+        w.set(-20, 10, 83, grass);
+        assert_eq!(w.get(-20, 10, 83), grass);
+        assert_eq!(w.get(-20, 11, 83), stone);
+
+        let dir = temp("chunks");
+        w.save_folder(&dir).unwrap();
+        let report = inspect(&dir).unwrap();
+        assert!(report.contains("minecraft:stone: 32767"), "{report}");
+        assert!(report.contains("minecraft:grass_block: 257"), "{report}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

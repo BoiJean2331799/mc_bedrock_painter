@@ -3,7 +3,7 @@
 // It follows the 2D map and updates while you paint.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { api } from "./api";
+import { api, type Palettes } from "./api";
 import { TILE } from "./map";
 
 /** The most mesh points along one side; more is slower to update while painting. */
@@ -12,6 +12,21 @@ const MAX_SIDE = 320;
 const MIN_AREA = 256;
 /** The side of the square of blocks around the middle. */
 const BLOCK_AREA = 128;
+/** Trees show when the area is at most this many blocks across. */
+const TREE_AREA = 1024;
+
+// Tree shapes by kind (the Rust side's feature ids: oak, birch, spruce, jungle, acacia,
+// dark oak, cherry): trunk height, crown radius, trunk colour.
+const TREE: [number, number, number][] = [
+  [5, 2.3, 0x6b5033],
+  [6, 2.0, 0xd9d5c9],
+  [7, 2.4, 0x4f3a26],
+  [9, 3.0, 0x5c4a2a],
+  [5, 2.7, 0x6f6560],
+  [7, 3.4, 0x3d2c1a],
+  [6, 3.3, 0x4a2c2c],
+];
+const SPRUCE = 2;
 
 export interface Area {
   x0: number;
@@ -88,6 +103,8 @@ export class View3D {
   private hole = { value: new THREE.Vector4(0, 0, 0, 0) };
   private water: THREE.Mesh;
   private blocks = new THREE.Group();
+  private trees = new THREE.Group();
+  private palettes: Palettes | null = null;
   private region: Region | null = null;
   private sea = 62;
   private snow = 120;
@@ -144,6 +161,7 @@ export class View3D {
     this.water.renderOrder = 1;
     this.scene.add(this.water);
     this.scene.add(this.blocks);
+    this.scene.add(this.trees);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.maxPolarAngle = Math.PI * 0.49;
@@ -185,6 +203,12 @@ export class View3D {
     this.refreshAll();
   }
 
+  /** The colours of painted ground types and trees. */
+  setPalettes(p: Palettes) {
+    this.palettes = p;
+    this.refreshAll();
+  }
+
   /** Forgets everything, for a newly opened project. */
   reset() {
     this.region = null;
@@ -192,6 +216,7 @@ export class View3D {
     this.size = 0;
     this.blockArea = null;
     this.clearBlocks();
+    this.clearTrees();
     this.terrain.geometry.dispose();
     this.terrain.geometry = new THREE.BufferGeometry();
     this.needsRender = true;
@@ -230,7 +255,10 @@ export class View3D {
       return;
     }
     this.region = region;
-    if (this.open) void this.loadHeights(region, true);
+    if (this.open) {
+      void this.loadHeights(region, true);
+      void this.loadTrees();
+    }
   }
 
   /** Tiles changed by painting, undo or redo: reload what the view shows of them. */
@@ -245,7 +273,10 @@ export class View3D {
         const bz0 = tz * TILE - 1;
         return bx0 < ax1 && bx0 + TILE + 2 > ax0 && bz0 < az1 && bz0 + TILE + 2 > az0;
       });
-    if (touches(r.x0, r.z0, rx1, rz1)) void this.loadHeights(r, false);
+    if (touches(r.x0, r.z0, rx1, rz1)) {
+      void this.loadHeights(r, false);
+      void this.loadTrees();
+    }
     const b = this.blockArea;
     if (b && touches(b.x0, b.z0, b.x0 + BLOCK_AREA, b.z0 + BLOCK_AREA)) void this.loadBlocks(b);
   }
@@ -253,6 +284,7 @@ export class View3D {
   refreshAll() {
     if (!this.open) return;
     if (this.region) void this.loadHeights(this.region, true);
+    void this.loadTrees();
     if (this.blockArea) void this.loadBlocks(this.blockArea);
     else this.updateBlocks();
   }
@@ -292,16 +324,19 @@ export class View3D {
     return this.once("heights", async () => {
       // The region may have moved on while waiting; use the newest one.
       const r = this.region ?? region;
-      const buffer = await api.heights(r.x0, r.z0, r.nx, r.nz, r.step);
+      const [buffer, paint] = await Promise.all([
+        api.heights(r.x0, r.z0, r.nx, r.nz, r.step),
+        api.paintSamples(r.x0, r.z0, r.nx, r.nz, r.step),
+      ]);
       if (r !== this.region) {
         this.again.add("heights");
         return;
       }
-      this.applyHeights(r, new Float32Array(buffer), rebuild);
+      this.applyHeights(r, new Float32Array(buffer), new Uint8Array(paint), rebuild);
     });
   }
 
-  private applyHeights(r: Region, heights: Float32Array, rebuild: boolean) {
+  private applyHeights(r: Region, heights: Float32Array, paint: Uint8Array, rebuild: boolean) {
     const n = r.nx * r.nz;
     if (heights.length !== n) return;
     let geometry = this.terrain.geometry;
@@ -331,6 +366,12 @@ export class View3D {
           sum += h;
           count++;
           meshColour(h, this.sea, this.snow, c);
+          const t = this.palettes?.terrains[paint[k] - 1];
+          if (t) {
+            const own = new THREE.Color().setRGB(t.colour[0] / 255, t.colour[1] / 255, t.colour[2] / 255, THREE.SRGBColorSpace);
+            if (h < this.sea) c.lerp(own, 0.5);
+            else c.copy(own);
+          }
           col.setXYZ(k, c.r, c.g, c.b);
         }
       }
@@ -464,7 +505,7 @@ export class View3D {
         const jitter = 0.94 + (((x * 73856093) ^ (z * 19349663)) & 15) / 125;
         m.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
         tops.setMatrixAt(nt, m);
-        c.setHex(GROUND_TOP[k] ?? 0xff00ff, THREE.SRGBColorSpace).multiplyScalar(jitter);
+        this.groundColour(k, true, c).multiplyScalar(jitter);
         tops.setColorAt(nt++, c);
         const around = [top(i + 1, j), top(i - 1, j), top(i, j + 1), top(i, j - 1)];
         // At the edge of the area, show some depth instead of a hole.
@@ -474,7 +515,7 @@ export class View3D {
           const height = y - bottom;
           m.makeScale(1, height, 1).setPosition(x + 0.5, bottom + height / 2, z + 0.5);
           sides.setMatrixAt(ns, m);
-          c.setHex(GROUND_SIDE[k] ?? 0xff00ff, THREE.SRGBColorSpace).multiplyScalar(jitter);
+          this.groundColour(k, false, c).multiplyScalar(jitter);
           sides.setColorAt(ns++, c);
         }
       }
@@ -489,6 +530,101 @@ export class View3D {
     this.clearBlocks();
     this.blocks.add(tops, sides);
     this.hole.value.set(a.x0, a.z0, a.x0 + n, a.z0 + n);
+    this.needsRender = true;
+  }
+
+  /** A block's colour from its ground code: the top, or the soil seen from the side. */
+  private groundColour(code: number, top: boolean, out: THREE.Color): THREE.Color {
+    const p = this.palettes;
+    if (p && code >= p.painted_code) {
+      const i = code - p.painted_code;
+      const t = p.terrains[i];
+      // Grass, podzol, mycelium, moss and snow sit on dirt, as the export builds them.
+      if (!top && [0, 3, 4, 5, 18].includes(i)) return out.setHex(GROUND_SIDE[4], THREE.SRGBColorSpace);
+      if (t) return out.setRGB(t.colour[0] / 255, t.colour[1] / 255, t.colour[2] / 255, THREE.SRGBColorSpace);
+    }
+    return out.setHex((top ? GROUND_TOP : GROUND_SIDE)[code] ?? 0xff00ff, THREE.SRGBColorSpace);
+  }
+
+  private clearTrees() {
+    for (const child of [...this.trees.children]) {
+      const mesh = child as THREE.InstancedMesh;
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      this.trees.remove(mesh);
+    }
+    this.needsRender = true;
+  }
+
+  /** Trees an export grows, as simple trunks and crowns, when the area is small enough. */
+  private loadTrees() {
+    return this.once("trees", async () => {
+      const r = this.region;
+      if (!r || !this.palettes) return;
+      const w = r.nx * r.step;
+      const d = r.nz * r.step;
+      if (w > TREE_AREA || d > TREE_AREA) {
+        this.clearTrees();
+        return;
+      }
+      const bytes = new DataView(await api.trees(r.x0, r.z0, w, d));
+      if (r !== this.region) {
+        this.again.add("trees");
+        return;
+      }
+      this.buildTrees(bytes);
+    });
+  }
+
+  private buildTrees(bytes: DataView) {
+    const n = Math.floor(bytes.byteLength / 12);
+    const features = this.palettes?.features ?? [];
+    const trunks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), Math.max(n, 1));
+    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(n, 1));
+    const cones = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 7), new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(n, 1));
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    let nt = 0;
+    let nc = 0;
+    let nk = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * 12;
+      const x = bytes.getInt32(o, true);
+      const z = bytes.getInt32(o + 4, true);
+      const y = bytes.getInt16(o + 8, true) + 1;
+      const kind = bytes.getUint8(o + 10);
+      const shape = TREE[kind];
+      if (!shape) continue;
+      const [height, radius, wood] = shape;
+      const wide = kind === 5 ? 2 : 1;
+      const cx = x + wide / 2;
+      const cz = z + wide / 2;
+      m.makeScale(wide, height, wide).setPosition(cx, y + height / 2, cz);
+      trunks.setMatrixAt(nt, m);
+      trunks.setColorAt(nt++, c.setHex(wood, THREE.SRGBColorSpace));
+      const leaf = features[kind]?.colour ?? [40, 100, 30];
+      c.setRGB(leaf[0] / 255, leaf[1] / 255, leaf[2] / 255, THREE.SRGBColorSpace);
+      if (kind === SPRUCE) {
+        m.makeScale(radius, height, radius).setPosition(cx, y + 1 + height / 2, cz);
+        cones.setMatrixAt(nk, m);
+        cones.setColorAt(nk++, c);
+      } else {
+        const flat = kind === 4 ? 0.45 : 0.8;
+        m.makeScale(radius, radius * flat, radius).setPosition(cx, y + height, cz);
+        crowns.setMatrixAt(nc, m);
+        crowns.setColorAt(nc++, c);
+      }
+    }
+    trunks.count = nt;
+    crowns.count = nc;
+    cones.count = nk;
+    this.clearTrees();
+    for (const mesh of [trunks, crowns, cones]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      this.trees.add(mesh);
+    }
     this.needsRender = true;
   }
 }

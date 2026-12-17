@@ -2,7 +2,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Mode = "creative" | "survival" | "adventure";
-export type Tool = "raise" | "lower" | "smooth" | "flatten" | "noise";
+export type Tool = "raise" | "lower" | "smooth" | "flatten" | "noise" | "ground" | "biome" | "trees";
+/** Tools that paint a layer instead of shaping the ground. */
+export type PaintTool = "ground" | "biome" | "trees";
 
 export interface Settings {
   name: string;
@@ -54,6 +56,30 @@ export interface Dab {
   seed: number;
 }
 
+export interface PaintDab {
+  layer: "terrain" | "biome" | "feature";
+  /** The ground type or biome (1-based), or the tree or plant id. */
+  value: number;
+  x: number;
+  z: number;
+  radius: number;
+  strength: number;
+  erase: boolean;
+}
+
+export interface Swatch {
+  name: string;
+  colour: [number, number, number];
+}
+
+export interface Palettes {
+  terrains: Swatch[];
+  biomes: Swatch[];
+  features: (Swatch & { id: number })[];
+  /** Ground codes from `surface` at or above this are painted ground types. */
+  painted_code: number;
+}
+
 export interface ExportReport {
   chunks: number;
   water: number;
@@ -61,6 +87,8 @@ export interface ExportReport {
   grass: number;
   cliff: number;
   snow: number;
+  trees: number;
+  plants: number;
   spawn: [number, number, number];
   seconds: number;
 }
@@ -74,7 +102,15 @@ export const api = {
   openProject: (path: string) => invoke<Info>("open_project", { path }),
   saveProject: (path: string | null) => invoke<Info>("save_project", { path }),
   setSettings: (settings: Settings) => invoke<Info>("set_settings", { settings }),
-  tileImage: (x: number, z: number, lod: number) => invoke<ArrayBuffer>("tile_image", { x, z, lod }),
+  tileImage: (x: number, z: number, lod: number, biomes: boolean) =>
+    invoke<ArrayBuffer>("tile_image", { x, z, lod, biomes }),
+  palettes: () => invoke<Palettes>("palettes"),
+  paintDabs: (dabs: PaintDab[]) => invoke<[number, number][]>("paint_dabs", { dabs }),
+  /** Painted ground types (1 byte each, 0 for none) at the points `heights` uses. */
+  paintSamples: (x0: number, z0: number, nx: number, nz: number, step: number) =>
+    invoke<ArrayBuffer>("paint_samples", { x0, z0, nx, nz, step }),
+  /** 12 bytes per tree: x, z (i32), ground y (i16), kind, 0. */
+  trees: (x0: number, z0: number, w: number, h: number) => invoke<ArrayBuffer>("trees", { x0, z0, w, h }),
   heightAt: (x: number, z: number) => invoke<number | null>("height_at", { x, z }),
   beginStroke: (name: string) => invoke<void>("begin_stroke", { name }),
   dabs: (dabs: Dab[]) => invoke<[number, number][]>("dabs", { dabs }),

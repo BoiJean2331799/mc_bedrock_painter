@@ -74,6 +74,19 @@ main.with-3d { grid-template-columns: 220px 1fr 1fr; }
 .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 8px 0; }
 .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
 .slider { display: block; margin: 10px 0; }
+.slider[hidden] { display: none; }
+.swatches {
+  display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 6px; padding: 3px; margin-bottom: 8px; background: var(--bg);
+}
+.swatches button {
+  display: flex; align-items: center; gap: 8px; text-align: left; padding: 3px 6px;
+  border: 1px solid transparent; border-radius: 4px; background: none; font-size: 13px;
+}
+.swatches button:hover { background: var(--panel); }
+.swatches button.active { border-color: var(--accent); background: var(--panel); }
+.swatches i { width: 14px; height: 14px; border-radius: 3px; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.25); }
+#paint-panel[hidden] { display: none; }
 .slider span { display: flex; justify-content: space-between; color: var(--muted); }
 .slider input { width: 100%; accent-color: var(--accent); }
 .hint { color: var(--muted); font-size: 12px; line-height: 1.45; }

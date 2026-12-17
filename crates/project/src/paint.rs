@@ -1,0 +1,263 @@
+//! Painting layers: ground types, biomes, trees and plants. Each is a tile layer with one
+//! byte per column, named after what it holds (see [`terrain::paint`] for the values).
+
+use terrain::paint::{BIOMES, Feature, TERRAINS};
+
+use crate::brush::falloff;
+use crate::tile::split;
+use crate::{LayerId, Project, Result};
+
+/// The layer holding painted ground types.
+pub const TERRAIN_LAYER: &str = "Ground type";
+/// The layer holding painted biomes.
+pub const BIOME_LAYER: &str = "Biome";
+
+/// What a paint brush puts down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paint {
+    /// A ground type, 1-based into [`TERRAINS`].
+    Terrain(u8),
+    /// A biome, 1-based into [`BIOMES`].
+    Biome(u8),
+    /// Trees of one kind, or plants, with a density.
+    Feature(Feature),
+}
+
+impl Paint {
+    pub fn layer_name(self) -> &'static str {
+        match self {
+            Paint::Terrain(_) => TERRAIN_LAYER,
+            Paint::Biome(_) => BIOME_LAYER,
+            Paint::Feature(f) => f.name(),
+        }
+    }
+
+    fn check(self) -> Result<()> {
+        let ok = match self {
+            Paint::Terrain(v) => (1..=TERRAINS.len()).contains(&(v as usize)),
+            Paint::Biome(v) => (1..=BIOMES.len()).contains(&(v as usize)),
+            Paint::Feature(_) => true,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(crate::Error::Format(format!("there is no {self:?}")))
+        }
+    }
+}
+
+/// One dab of a paint brush.
+#[derive(Clone, Copy, Debug)]
+pub struct PaintDab {
+    pub paint: Paint,
+    pub x: f32,
+    pub z: f32,
+    pub radius: f32,
+    /// For trees and plants: how far each dab moves the density towards full (or none when
+    /// erasing), 0 to 1. Ground types and biomes are painted fully inside the brush.
+    pub strength: f32,
+    /// Take the paint away instead.
+    pub erase: bool,
+}
+
+impl Project {
+    /// The id of a named layer, if the project has it.
+    pub fn layer_id(&self, name: &str) -> Option<LayerId> {
+        self.layers().iter().find(|l| l.name == name).map(|l| l.id)
+    }
+
+    /// Applies one paint dab and returns the tiles it changed. Only columns with ground are
+    /// painted.
+    pub fn apply_paint_dab(&mut self, dab: &PaintDab) -> Result<Vec<(i32, i32)>> {
+        dab.paint.check()?;
+        let name = dab.paint.layer_name();
+        let id = match self.layer_id(name) {
+            Some(id) => id,
+            None if dab.erase => return Ok(Vec::new()),
+            None => self.add_layer(name),
+        };
+        let r = dab.radius.max(0.5);
+        let (x0, z0) = ((dab.x - r).floor() as i32, (dab.z - r).floor() as i32);
+        let (x1, z1) = ((dab.x + r).ceil() as i32, (dab.z + r).ceil() as i32);
+        let mut changed = std::collections::BTreeSet::new();
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let d =
+                    ((x as f32 + 0.5 - dab.x).powi(2) + (z as f32 + 0.5 - dab.z).powi(2)).sqrt();
+                if d >= r || self.height(x, z)?.is_none() {
+                    continue;
+                }
+                let current = self.layer(x, z, id)?;
+                let new = match dab.paint {
+                    Paint::Terrain(v) | Paint::Biome(v) => {
+                        // Solid inside, speckled over the outer quarter so edges blend.
+                        let solid = ((1.0 - d / r) * 4.0).min(1.0);
+                        if terrain::paint::hash01(x, z, 77) >= solid {
+                            continue;
+                        }
+                        if dab.erase {
+                            // Erasing takes away only what this brush paints.
+                            if current == v { 0 } else { current }
+                        } else {
+                            v
+                        }
+                    }
+                    Paint::Feature(_) => {
+                        let k = (dab.strength * falloff(d, r)).clamp(0.0, 1.0);
+                        if k <= 0.0 {
+                            continue;
+                        }
+                        let target = if dab.erase { 0.0 } else { 255.0 };
+                        let c = current as f32;
+                        let mut n = (c + (target - c) * k).round();
+                        // Always move at least one step, so weak brushes still finish.
+                        if n == c && c != target {
+                            n = c + (target - c).signum();
+                        }
+                        n as u8
+                    }
+                };
+                if new != current {
+                    self.set_layer(x, z, id, new)?;
+                    changed.insert(split(x, z).0);
+                }
+            }
+        }
+        Ok(changed.into_iter().collect())
+    }
+
+    /// A painted layer's value at a column, 0 when the project has no such layer.
+    pub fn paint_at(&mut self, x: i32, z: i32, name: &str) -> Result<u8> {
+        match self.layer_id(name) {
+            Some(id) => self.layer(x, z, id),
+            None => Ok(0),
+        }
+    }
+
+    /// The trees an export would grow in the `w` x `h` area at (`x0`, `z0`): where each
+    /// starts and its kind.
+    pub fn trees_in(
+        &mut self,
+        x0: i32,
+        z0: i32,
+        w: usize,
+        h: usize,
+    ) -> Result<Vec<(i32, i32, Feature)>> {
+        let kinds: Vec<(Feature, LayerId)> = Feature::ALL
+            .into_iter()
+            .filter(|&f| f != Feature::Plants)
+            .filter_map(|f| self.layer_id(f.name()).map(|id| (f, id)))
+            .collect();
+        let mut out = Vec::new();
+        if kinds.is_empty() {
+            return Ok(out);
+        }
+        for z in z0..z0 + h as i32 {
+            for x in x0..x0 + w as i32 {
+                for &(f, id) in &kinds {
+                    let d = self.layer(x, z, id)?;
+                    if terrain::paint::tree_at(f, x, z, d) {
+                        out.push((x, z, f));
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Settings;
+
+    fn flat() -> Project {
+        let mut p = Project::new(Settings::default());
+        for z in -40..40 {
+            for x in -40..40 {
+                p.set_height(x, z, Some(70.0)).unwrap();
+            }
+        }
+        p
+    }
+
+    fn dab(paint: Paint, erase: bool) -> PaintDab {
+        PaintDab {
+            paint,
+            x: 0.0,
+            z: 0.0,
+            radius: 10.0,
+            strength: 0.5,
+            erase,
+        }
+    }
+
+    #[test]
+    fn ground_types_paint_inside_the_brush_and_undo() {
+        let mut p = flat();
+        p.begin_edit("Paint");
+        let changed = p.apply_paint_dab(&dab(Paint::Terrain(8), false)).unwrap();
+        p.end_edit();
+        assert!(!changed.is_empty());
+        assert_eq!(p.paint_at(0, 0, TERRAIN_LAYER).unwrap(), 8);
+        assert_eq!(p.paint_at(4, -3, TERRAIN_LAYER).unwrap(), 8);
+        assert_eq!(p.paint_at(15, 0, TERRAIN_LAYER).unwrap(), 0, "outside");
+        // Another type erased leaves this one; erasing this type takes it away.
+        p.apply_paint_dab(&dab(Paint::Terrain(3), true)).unwrap();
+        assert_eq!(p.paint_at(0, 0, TERRAIN_LAYER).unwrap(), 8);
+        p.undo().unwrap();
+        assert_eq!(p.paint_at(0, 0, TERRAIN_LAYER).unwrap(), 0);
+        p.redo().unwrap();
+        p.apply_paint_dab(&dab(Paint::Terrain(8), true)).unwrap();
+        assert_eq!(p.paint_at(0, 0, TERRAIN_LAYER).unwrap(), 0);
+        assert!(p.apply_paint_dab(&dab(Paint::Terrain(0), false)).is_err());
+        assert!(p.apply_paint_dab(&dab(Paint::Biome(200), false)).is_err());
+    }
+
+    #[test]
+    fn tree_density_builds_up_and_erases() {
+        let mut p = flat();
+        let oak = Paint::Feature(Feature::Oak);
+        p.apply_paint_dab(&dab(oak, false)).unwrap();
+        let first = p.paint_at(0, 0, Feature::Oak.name()).unwrap();
+        assert!((120..=135).contains(&first), "{first}");
+        let edge = p.paint_at(8, 0, Feature::Oak.name()).unwrap();
+        assert!(edge < first / 2, "{edge}");
+        for _ in 0..20 {
+            p.apply_paint_dab(&dab(oak, false)).unwrap();
+        }
+        assert_eq!(p.paint_at(0, 0, Feature::Oak.name()).unwrap(), 255);
+        for _ in 0..30 {
+            p.apply_paint_dab(&dab(oak, true)).unwrap();
+        }
+        assert_eq!(p.paint_at(0, 0, Feature::Oak.name()).unwrap(), 0);
+    }
+
+    #[test]
+    fn painted_layers_go_into_the_export_grid_and_survive_saving() {
+        let mut p = flat();
+        p.apply_paint_dab(&dab(Paint::Terrain(8), false)).unwrap();
+        p.apply_paint_dab(&dab(Paint::Biome(18), false)).unwrap();
+        for _ in 0..20 {
+            p.apply_paint_dab(&dab(Paint::Feature(Feature::Spruce), false))
+                .unwrap();
+        }
+        let file = std::env::temp_dir().join(format!("paint-{}.bpaint", std::process::id()));
+        p.save(&file).unwrap();
+        let mut p = Project::open(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        let grid = p.grid().unwrap();
+        let i = |x: i32, z: i32| ((z - grid.z0) as usize) * grid.width + (x - grid.x0) as usize;
+        assert_eq!(grid.terrain[i(0, 0)], 8);
+        assert_eq!(grid.biome[i(0, 0)], 18);
+        assert_eq!(grid.terrain[i(30, 30)], 0);
+        let (f, density) = &grid.features[0];
+        assert_eq!(*f, Feature::Spruce);
+        assert_eq!(density[i(0, 0)], 255);
+        let trees = p.trees_in(-40, -40, 80, 80).unwrap();
+        assert!(!trees.is_empty() && trees.iter().all(|t| t.2 == Feature::Spruce));
+        let (_, report) = p.to_world().unwrap();
+        assert_eq!(report.trees, trees.len());
+    }
+}

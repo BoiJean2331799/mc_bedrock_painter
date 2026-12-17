@@ -8,6 +8,10 @@ use terrain::surface::{Ground, Rules};
 use crate::tile::{VOID, split};
 use crate::{Project, Result};
 
+/// Ground codes from here up are painted ground types: `PAINTED + i` is
+/// [`terrain::paint::TERRAINS`]`[i]`.
+pub const PAINTED: u8 = 16;
+
 /// A column's kind of ground, as a small number for the app: 0 means no ground.
 pub fn ground_code(ground: Ground) -> u8 {
     match ground {
@@ -60,6 +64,29 @@ impl Project {
         Ok(out)
     }
 
+    /// Painted ground types at the same points as [`Project::sample_heights`]: 0 where none
+    /// is painted, else 1 + an index into [`terrain::paint::TERRAINS`].
+    pub fn sample_terrain(
+        &mut self,
+        x0: i32,
+        z0: i32,
+        nx: usize,
+        nz: usize,
+        step: i32,
+    ) -> Result<Vec<u8>> {
+        let step = step.max(1);
+        let Some(id) = self.layer_id(crate::paint::TERRAIN_LAYER) else {
+            return Ok(vec![0; nx * nz]);
+        };
+        let mut out = Vec::with_capacity(nx * nz);
+        for j in 0..nz as i32 {
+            for i in 0..nx as i32 {
+                out.push(self.layer(x0 + i * step, z0 + j * step, id)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// The top block's y of a column, as the export rounds it.
     fn top_block(&mut self, x: i32, z: i32) -> Result<Option<i32>> {
         let (key, (lx, lz)) = split(x, z);
@@ -88,6 +115,18 @@ impl Project {
         }
         let rules = Rules::new(self.settings.sea_level, self.snow_line());
         let at = |i: usize, j: usize| tops[j * bw + i];
+        let painted = match self.layer_id(crate::paint::TERRAIN_LAYER) {
+            Some(id) => {
+                let mut v = Vec::with_capacity(w * h);
+                for z in z0..z0 + h as i32 {
+                    for x in x0..x0 + w as i32 {
+                        v.push(self.layer(x, z, id)?);
+                    }
+                }
+                v
+            }
+            None => vec![0; w * h],
+        };
         let mut out = Vec::with_capacity(w * h);
         for j in 1..=h {
             for i in 1..=w {
@@ -98,7 +137,13 @@ impl Project {
                         .map(|n| (n - top).abs())
                         .max()
                         .unwrap_or(0);
-                    (top, ground_code(rules.ground(top, slope)))
+                    let t = painted[(j - 1) * w + i - 1];
+                    let code = if t > 0 {
+                        PAINTED + t - 1
+                    } else {
+                        ground_code(rules.ground(top, slope))
+                    };
+                    (top, code)
                 }));
             }
         }
@@ -127,6 +172,20 @@ mod tests {
         assert_eq!(at(3, 3), Some((80, ground_code(Ground::Cliff))));
         assert_eq!(at(2, 3).unwrap().1, ground_code(Ground::Cliff));
         assert_eq!(at(5, 5), Some((55, ground_code(Ground::Seabed))));
+        p.begin_edit("sand");
+        p.apply_paint_dab(&crate::PaintDab {
+            paint: crate::Paint::Terrain(8),
+            x: 1.5,
+            z: 1.5,
+            radius: 1.0,
+            strength: 1.0,
+            erase: false,
+        })
+        .unwrap();
+        assert_eq!(
+            p.surface(0, 0, 8, 8).unwrap()[8 + 1].unwrap().1,
+            PAINTED + 7
+        );
         // Past the painted area there is no ground.
         assert_eq!(p.surface(8, 0, 1, 1).unwrap(), vec![None]);
     }

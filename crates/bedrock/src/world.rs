@@ -93,6 +93,8 @@ impl Section {
 pub struct Chunk {
     sections: BTreeMap<i8, Section>,
     biome: Option<i32>,
+    /// Biome of each column, x + z * 16, when columns differ.
+    column_biomes: Option<Box<[i32; 256]>>,
 }
 
 impl Chunk {
@@ -134,8 +136,25 @@ impl Chunk {
         }
     }
 
+    /// Sets the biome of the whole chunk, every column included.
     pub fn set_biome(&mut self, biome: i32) {
         self.biome = Some(biome);
+        self.column_biomes = None;
+    }
+
+    /// Sets the biome of one column, from the bottom of the world to the top.
+    pub fn set_column_biome(&mut self, x: usize, z: usize, biome: i32) {
+        let all = self.biome.unwrap_or(biomes::PLAINS);
+        self.column_biomes
+            .get_or_insert_with(|| Box::new([all; 256]))[x + z * 16] = biome;
+    }
+
+    /// The biome of one column.
+    pub fn biome_at(&self, x: usize, z: usize) -> i32 {
+        match &self.column_biomes {
+            Some(c) => c[x + z * 16],
+            None => self.biome.unwrap_or(biomes::PLAINS),
+        }
     }
 
     /// The highest non-air block of one column.
@@ -370,17 +389,81 @@ impl World {
                 out.extend_from_slice(&(height as i16).to_le_bytes());
             }
         }
-        let biome = chunk.biome.unwrap_or(biomes::PLAINS);
-        // First subchunk: one biome everywhere, written as a 0-bit storage with the
-        // runtime flag set, then the biome id.
-        out.push(1);
-        out.extend_from_slice(&biome.to_le_bytes());
+        let columns: Vec<i32> = (0..256).map(|i| chunk.biome_at(i % 16, i / 16)).collect();
+        let mut palette: Vec<i32> = columns.clone();
+        palette.sort_unstable();
+        palette.dedup();
+        if palette.len() == 1 {
+            // First subchunk: one biome everywhere, written as a 0-bit storage with the
+            // runtime flag set, then the biome id.
+            out.push(1);
+            out.extend_from_slice(&palette[0].to_le_bytes());
+        } else {
+            // A packed storage like a block layer's, in the same x, z, y order, with every
+            // y of a column the same; the palette is plain biome numbers.
+            let bits = subchunk::bits_per_block(palette.len());
+            out.push((bits << 1) | 1);
+            let per_word = 32 / usize::from(bits);
+            let at = |i: usize| {
+                let (x, z) = (i >> 8, (i >> 4) & 15);
+                palette.binary_search(&columns[x + z * 16]).unwrap() as u32
+            };
+            for start in (0..4096).step_by(per_word) {
+                let mut word = 0u32;
+                for (slot, i) in (start..(start + per_word).min(4096)).enumerate() {
+                    word |= at(i) << (u32::from(bits) * slot as u32);
+                }
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+            out.extend_from_slice(&(palette.len() as u32).to_le_bytes());
+            for id in &palette {
+                out.extend_from_slice(&id.to_le_bytes());
+            }
+        }
         // Every subchunk above it: 0xFF means "same as the one below".
         out.extend(std::iter::repeat_n(
             0xFF,
             (MAX_SUBCHUNK - MIN_SUBCHUNK) as usize,
         ));
         out
+    }
+
+    /// The biome of every column of the bottom subchunk of a Data3D record, x + z * 16.
+    /// Used by tests and tools that check an exported world.
+    pub fn read_biomes(data3d: &[u8]) -> Result<Vec<i32>, String> {
+        let s = data3d.get(512..).ok_or("Data3D is too short")?;
+        let header = *s.first().ok_or("no biome storage")?;
+        let bits = usize::from(header >> 1);
+        let int = |at: usize| -> Result<i32, String> {
+            s.get(at..at + 4)
+                .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+                .ok_or_else(|| "biome storage is cut short".to_string())
+        };
+        if bits == 0 {
+            return Ok(vec![int(1)?; 256]);
+        }
+        let per_word = 32 / bits;
+        let words = 4096usize.div_ceil(per_word);
+        let palette_at = 1 + words * 4;
+        let len = int(palette_at)? as usize;
+        let palette: Vec<i32> = (0..len)
+            .map(|i| int(palette_at + 4 + i * 4))
+            .collect::<Result<_, _>>()?;
+        let mut out = vec![0; 256];
+        for z in 0..16 {
+            for x in 0..16 {
+                let i = subchunk::index(x, 0, z);
+                let word = int(1 + i / per_word * 4)? as u32;
+                let v = (word >> (bits * (i % per_word))) & ((1u32 << bits) - 1);
+                out[x + z * 16] = *palette.get(v as usize).ok_or("biome index past palette")?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The Data3D record a chunk is saved with.
+    pub fn data3d_of(&self, chunk_x: i32, chunk_z: i32) -> Option<Vec<u8>> {
+        self.chunks.get(&(chunk_x, chunk_z)).map(Self::data3d)
     }
 
     fn settings(&self) -> LevelSettings {
@@ -648,5 +731,24 @@ mod tests {
         );
         assert!(!file.with_extension("mcworld-staging").exists());
         fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn column_biomes_are_written_packed() {
+        let mut c = Chunk::new();
+        c.set_biome(biomes::PLAINS);
+        assert_eq!(
+            World::read_biomes(&World::data3d(&c)).unwrap(),
+            vec![1; 256]
+        );
+        c.set_column_biome(3, 5, biomes::FOREST);
+        c.set_column_biome(15, 15, 192);
+        let read = World::read_biomes(&World::data3d(&c)).unwrap();
+        assert_eq!(read[3 + 5 * 16], biomes::FOREST);
+        assert_eq!(read[255], 192);
+        assert_eq!(read[0], biomes::PLAINS);
+        assert_eq!(read.iter().filter(|&&b| b == biomes::PLAINS).count(), 254);
+        // Two bits a value, 16 values a word, 256 words, then 3 palette entries.
+        assert_eq!(World::data3d(&c).len(), 512 + 1 + 256 * 4 + 4 + 3 * 4 + 23);
     }
 }

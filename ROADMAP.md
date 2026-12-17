@@ -38,9 +38,9 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 23. [x] Block view near the camera (flat colours; textures from your own resource pack are for later)
 
 ## Phase 6: Layers
-24. [ ] Terrain type palette
-25. [ ] Biome painting
-26. [ ] Trees and plants
+24. [x] Terrain type palette
+25. [x] Biome painting
+26. [x] Trees and plants
 
 ## Phase 7: Erosion
 27. [ ] Hydraulic erosion with live preview

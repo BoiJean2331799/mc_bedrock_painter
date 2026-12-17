@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use project::{Dab, Mode, Project, Settings, Tool};
+use project::{Dab, Mode, Paint, PaintDab, Project, Settings, Tool};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::Response;
 use terrain::Heightmap;
+use terrain::paint::{BIOMES, Feature, TERRAINS};
 
 #[derive(Default)]
 struct Session {
@@ -221,9 +222,17 @@ fn set_settings(state: State<'_, Shared>, settings: Settings) -> Result<Info, St
 
 /// A tile's picture as raw RGBA bytes; empty when there is no tile there.
 #[tauri::command]
-fn tile_image(state: State<'_, Shared>, x: i32, z: i32, lod: u32) -> Result<Response, String> {
+fn tile_image(
+    state: State<'_, Shared>,
+    x: i32,
+    z: i32,
+    lod: u32,
+    biomes: bool,
+) -> Result<Response, String> {
     with_project(&state, |p| {
-        let image = p.tile_image((x, z), lod).map_err(|e| e.to_string())?;
+        let image = p
+            .tile_image((x, z), lod, biomes)
+            .map_err(|e| e.to_string())?;
         Ok(Response::new(image.unwrap_or_default()))
     })
 }
@@ -255,6 +264,28 @@ fn heights(
     })
 }
 
+/// Painted ground types for the 3D view at the same points as `heights`: one byte each,
+/// 0 for none, else the 1-based ground type.
+#[tauri::command]
+fn paint_samples(
+    state: State<'_, Shared>,
+    x0: i32,
+    z0: i32,
+    nx: usize,
+    nz: usize,
+    step: i32,
+) -> Result<Response, String> {
+    if nx * nz > 1 << 20 {
+        return Err("too many points asked for at once".into());
+    }
+    with_project(&state, |p| {
+        Ok(Response::new(
+            p.sample_terrain(x0, z0, nx, nz, step)
+                .map_err(|e| e.to_string())?,
+        ))
+    })
+}
+
 /// Blocks for the 3D view: for each column of the area, row by row, 4 bytes: the top
 /// block's y (16-bit, little-endian; -32768 without ground), the kind of ground, and 0.
 #[tauri::command]
@@ -275,6 +306,137 @@ fn surface(
             let (top, kind) = c.map_or((i16::MIN, 0), |(top, kind)| (top as i16, kind));
             out.extend_from_slice(&top.to_le_bytes());
             out.extend_from_slice(&[kind, 0]);
+        }
+        Ok(Response::new(out))
+    })
+}
+
+/// One entry of a paint list: its name and map colour.
+#[derive(Serialize)]
+struct Swatch {
+    name: &'static str,
+    colour: [u8; 3],
+}
+
+/// What can be painted: ground types and biomes (painted by their 1-based place in these
+/// lists) and trees and plants (by `id`).
+#[derive(Serialize)]
+struct Palettes {
+    terrains: Vec<Swatch>,
+    biomes: Vec<Swatch>,
+    features: Vec<FeatureSwatch>,
+    /// Ground codes from the `surface` command at or above this are painted ground types.
+    painted_code: u8,
+}
+
+#[derive(Serialize)]
+struct FeatureSwatch {
+    id: u8,
+    name: &'static str,
+    colour: [u8; 3],
+}
+
+#[tauri::command]
+fn palettes() -> Palettes {
+    Palettes {
+        terrains: TERRAINS
+            .iter()
+            .map(|t| Swatch {
+                name: t.name,
+                colour: t.colour,
+            })
+            .collect(),
+        biomes: BIOMES
+            .iter()
+            .map(|b| Swatch {
+                name: b.name,
+                colour: b.colour,
+            })
+            .collect(),
+        features: Feature::ALL
+            .iter()
+            .map(|&f| FeatureSwatch {
+                id: f as u8,
+                name: f.name(),
+                colour: f.colour(),
+            })
+            .collect(),
+        painted_code: project::preview::PAINTED,
+    }
+}
+
+#[derive(Deserialize)]
+struct PaintRequest {
+    /// "terrain", "biome" or "feature".
+    layer: String,
+    /// The ground type or biome, 1-based, or the feature's id.
+    value: u8,
+    x: f32,
+    z: f32,
+    radius: f32,
+    strength: f32,
+    erase: bool,
+}
+
+/// Applies paint dabs and returns the tiles that changed.
+#[tauri::command]
+fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[i32; 2]>, String> {
+    with_project(&state, |p| {
+        let mut changed = std::collections::BTreeSet::new();
+        for d in dabs {
+            let paint = match d.layer.as_str() {
+                "terrain" => Paint::Terrain(d.value),
+                "biome" => Paint::Biome(d.value),
+                "feature" => Paint::Feature(
+                    *Feature::ALL
+                        .get(d.value as usize)
+                        .ok_or("unknown tree or plant")?,
+                ),
+                other => return Err(format!("unknown layer {other}")),
+            };
+            let dab = PaintDab {
+                paint,
+                x: d.x,
+                z: d.z,
+                radius: d.radius.clamp(0.5, 256.0),
+                strength: d.strength.clamp(0.0, 1.0),
+                erase: d.erase,
+            };
+            changed.extend(p.apply_paint_dab(&dab).map_err(|e| e.to_string())?);
+        }
+        Ok(changed.into_iter().map(|(x, z)| [x, z]).collect())
+    })
+}
+
+/// Trees an export grows in an area, for the 3D view: 12 bytes each, x and z (32-bit),
+/// the y of the ground under it (16-bit), its kind (the feature id) and 0, all little-endian.
+#[tauri::command]
+fn trees(
+    state: State<'_, Shared>,
+    x0: i32,
+    z0: i32,
+    w: usize,
+    h: usize,
+) -> Result<Response, String> {
+    if w * h > 1024 * 1024 {
+        return Err("too many columns asked for at once".into());
+    }
+    with_project(&state, |p| {
+        let trees = p.trees_in(x0, z0, w, h).map_err(|e| e.to_string())?;
+        let sea = p.settings.sea_level;
+        let mut out = Vec::with_capacity(trees.len() * 12);
+        for (x, z, f) in trees {
+            let Some(top) = p.height(x, z).map_err(|e| e.to_string())? else {
+                continue;
+            };
+            let top = terrain::generate::to_block(terrain::generate::to_steps(top));
+            if top < sea {
+                continue;
+            }
+            out.extend_from_slice(&x.to_le_bytes());
+            out.extend_from_slice(&z.to_le_bytes());
+            out.extend_from_slice(&(top as i16).to_le_bytes());
+            out.extend_from_slice(&[f as u8, 0]);
         }
         Ok(Response::new(out))
     })
@@ -365,6 +527,8 @@ struct ExportReport {
     grass: usize,
     cliff: usize,
     snow: usize,
+    trees: usize,
+    plants: usize,
     spawn: [i32; 3],
     seconds: f32,
 }
@@ -399,6 +563,8 @@ async fn export_world(
             grass: report.percent(report.grass),
             cliff: report.percent(report.cliff),
             snow: report.percent(report.snow),
+            trees: report.trees,
+            plants: report.plants,
             spawn: [x, y, z],
             seconds: start.elapsed().as_secs_f32(),
         })
@@ -439,8 +605,12 @@ pub fn run() {
             height_at,
             heights,
             surface,
+            palettes,
+            paint_samples,
+            trees,
             begin_stroke,
             dabs,
+            paint_dabs,
             end_stroke,
             undo,
             redo,

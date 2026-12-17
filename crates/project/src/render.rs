@@ -2,8 +2,11 @@
 //! lit from the north-west, so slopes stand out. Water is blue, darker where deeper; land
 //! goes from sand through green and brown to grey rock and white snow.
 
+use terrain::paint::{BIOMES, Feature, TERRAINS};
+
+use crate::paint::{BIOME_LAYER, TERRAIN_LAYER};
 use crate::tile::{TILE, split};
-use crate::{Project, Result};
+use crate::{LayerId, Project, Result};
 
 /// Colours of land, by height above the sea, as (blocks above sea level, r, g, b).
 const LAND: [(f32, [f32; 3]); 5] = [
@@ -44,8 +47,14 @@ pub fn colour(height: f32, sea_level: f32, snow_line: f32) -> [f32; 3] {
 impl Project {
     /// The tile's picture: (128 >> `lod`) pixels a side, RGBA, row by row. Each pixel shows
     /// one column out of every 2^`lod`, so far-out zoom levels stay quick. Columns without
-    /// ground are see-through. `None` when there is no tile.
-    pub fn tile_image(&mut self, key: (i32, i32), lod: u32) -> Result<Option<Vec<u8>>> {
+    /// ground are see-through. Painted ground types show in their own colour and trees as
+    /// dark crowns; with `biomes`, painted biomes are tinted in. `None` when there is no tile.
+    pub fn tile_image(
+        &mut self,
+        key: (i32, i32),
+        lod: u32,
+        biomes: bool,
+    ) -> Result<Option<Vec<u8>>> {
         if self.tile(key)?.is_none() {
             return Ok(None);
         }
@@ -72,6 +81,84 @@ impl Project {
             }
         }
 
+        // Painted layers, sampled like the heights (without the border).
+        let sample = |p: &mut Self, id: Option<LayerId>| -> Result<Option<Vec<u8>>> {
+            let Some(id) = id else { return Ok(None) };
+            let mut v = vec![0u8; size * size];
+            for pz in 0..size {
+                for px in 0..size {
+                    let (x, z) = (bx + px as i32 * step, bz + pz as i32 * step);
+                    v[pz * size + px] = p.layer(x, z, id)?;
+                }
+            }
+            Ok(Some(v))
+        };
+        let terrain = sample(self, self.layer_id(TERRAIN_LAYER))?;
+        let biome = if biomes {
+            sample(self, self.layer_id(BIOME_LAYER))?
+        } else {
+            None
+        };
+        let plants = sample(self, self.layer_id(Feature::Plants.name()))?;
+        let tree_layers: Vec<(Feature, LayerId)> = Feature::ALL
+            .into_iter()
+            .filter(|&f| f != Feature::Plants)
+            .filter_map(|f| self.layer_id(f.name()).map(|id| (f, id)))
+            .collect();
+        // Close up, each tree an export grows shows as a crown; further out, tree layers
+        // tint the ground by how thickly they are painted.
+        let mut crowns = vec![None::<(Feature, bool)>; size * size];
+        if !tree_layers.is_empty() {
+            if lod == 0 {
+                let reach = 2;
+                for z in bz - reach..bz + TILE as i32 + reach {
+                    for x in bx - reach..bx + TILE as i32 + reach {
+                        for &(f, id) in &tree_layers {
+                            if !terrain::paint::tree_at(f, x, z, self.layer(x, z, id)?) {
+                                continue;
+                            }
+                            let r = if f == Feature::DarkOak || f == Feature::Cherry {
+                                2
+                            } else {
+                                1
+                            };
+                            for dz in -r..=r {
+                                for dx in -r..=r {
+                                    if dx * dx + dz * dz > r * r + 1 {
+                                        continue;
+                                    }
+                                    let (px, pz) = (x + dx - bx, z + dz - bz);
+                                    if (0..TILE as i32).contains(&px)
+                                        && (0..TILE as i32).contains(&pz)
+                                    {
+                                        crowns[pz as usize * size + px as usize] =
+                                            Some((f, dx == 0 && dz == 0));
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            } else {
+                for pz in 0..size {
+                    for px in 0..size {
+                        let (x, z) = (bx + px as i32 * step, bz + pz as i32 * step);
+                        let mut best = (0u8, Feature::Oak);
+                        for &(f, id) in &tree_layers {
+                            let d = self.layer(x, z, id)?;
+                            if d > best.0 {
+                                best = (d, f);
+                            }
+                        }
+                        if best.0 > 0 {
+                            crowns[pz * size + px] = Some((best.1, best.0 >= 128));
+                        }
+                    }
+                }
+            }
+        }
+
         let mut out = vec![0u8; size * size * 4];
         for pz in 0..size {
             for px in 0..size {
@@ -88,8 +175,44 @@ impl Project {
                 } else {
                     (1.0 + slope * 0.9).clamp(0.45, 1.35)
                 };
-                let c = colour(h, sea, snow);
-                let i = (pz * size + px) * 4;
+                let j = pz * size + px;
+                let mut c = colour(h, sea, snow);
+                let painted = terrain.as_ref().map_or(0, |t| t[j]) as usize;
+                if let Some(t) = painted.checked_sub(1).and_then(|i| TERRAINS.get(i)) {
+                    let own = t.colour.map(f32::from);
+                    // Under water the painted ground shows through the water's colour.
+                    c = if h < sea { lerp(c, own, 0.35) } else { own };
+                }
+                if let Some(p) = plants.as_ref().map(|p| p[j]).filter(|&p| p > 0 && h >= sea) {
+                    c = lerp(
+                        c,
+                        Feature::Plants.colour().map(f32::from),
+                        p as f32 / 255.0 * 0.35,
+                    );
+                }
+                if let Some((f, flag)) = crowns[j]
+                    && h >= sea
+                {
+                    let crown = f.colour().map(f32::from);
+                    c = if lod == 0 {
+                        if flag {
+                            lerp(crown, [40.0, 30.0, 20.0], 0.4)
+                        } else {
+                            crown
+                        }
+                    } else {
+                        lerp(c, crown, if flag { 0.7 } else { 0.4 })
+                    };
+                }
+                if let Some(b) = biome
+                    .as_ref()
+                    .map(|b| b[j] as usize)
+                    .and_then(|b| b.checked_sub(1))
+                    .and_then(|b| BIOMES.get(b))
+                {
+                    c = lerp(c, b.colour.map(f32::from), 0.55);
+                }
+                let i = j * 4;
                 for ch in 0..3 {
                     out[i + ch] = (c[ch] * shade).clamp(0.0, 255.0) as u8;
                 }
@@ -127,12 +250,63 @@ mod tests {
                 p.set_height(x, z, Some(70.0 + x as f32 * 0.1)).unwrap();
             }
         }
-        assert!(p.tile_image((5, 5), 0).unwrap().is_none());
-        let full = p.tile_image((0, 0), 0).unwrap().unwrap();
+        assert!(p.tile_image((5, 5), 0, false).unwrap().is_none());
+        let full = p.tile_image((0, 0), 0, false).unwrap().unwrap();
         assert_eq!(full.len(), 128 * 128 * 4);
         assert_eq!(full[3], 255, "ground is solid");
         assert_eq!(full[(100 * 4) + 3], 0, "void is see-through");
-        let small = p.tile_image((0, 0), 2).unwrap().unwrap();
+        let small = p.tile_image((0, 0), 2, false).unwrap().unwrap();
         assert_eq!(small.len(), 32 * 32 * 4);
+    }
+
+    #[test]
+    fn painted_ground_trees_and_biomes_show() {
+        use crate::{Paint, PaintDab};
+        let mut p = Project::new(Settings::default());
+        for x in 0..128 {
+            for z in 0..128 {
+                p.set_height(x, z, Some(70.0)).unwrap();
+            }
+        }
+        let dab = |paint, x: f32| PaintDab {
+            paint,
+            x,
+            z: 64.0,
+            radius: 20.0,
+            strength: 1.0,
+            erase: false,
+        };
+        p.apply_paint_dab(&dab(Paint::Terrain(8), 30.0)).unwrap();
+        for _ in 0..5 {
+            p.apply_paint_dab(&dab(Paint::Feature(Feature::Spruce), 90.0))
+                .unwrap();
+        }
+        p.apply_paint_dab(&dab(Paint::Biome(18), 30.0)).unwrap();
+        let img = p.tile_image((0, 0), 0, false).unwrap().unwrap();
+        let px = |img: &[u8], x: usize, z: usize| {
+            [
+                img[(z * 128 + x) * 4],
+                img[(z * 128 + x) * 4 + 1],
+                img[(z * 128 + x) * 4 + 2],
+            ]
+        };
+        assert_eq!(
+            px(&img, 30, 64),
+            [219, 207, 157],
+            "painted sand on flat ground"
+        );
+        let crown = Feature::Spruce.colour();
+        let crowns = (50..128)
+            .flat_map(|z| (70..110).map(move |x| (x, z)))
+            .filter(|&(x, z)| px(&img, x, z) == crown)
+            .count();
+        let trees = p.trees_in(0, 0, 128, 128).unwrap().len();
+        assert!(
+            trees > 5 && crowns >= trees * 3,
+            "{trees} trees, {crowns} crown pixels"
+        );
+        let tinted = p.tile_image((0, 0), 0, true).unwrap().unwrap();
+        assert_ne!(px(&tinted, 30, 64), px(&img, 30, 64), "biome tint");
+        assert_eq!(px(&tinted, 5, 5), px(&img, 5, 5), "no biome painted there");
     }
 }

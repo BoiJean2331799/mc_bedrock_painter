@@ -223,6 +223,14 @@ fn print_report(report: &terrain::Report) {
         report.percent(report.cliff),
         report.percent(report.snow)
     );
+    if report.painted + report.trees + report.plants > 0 {
+        println!(
+            "  Painted ground {}%, {} trees, {} plants",
+            report.percent(report.painted),
+            report.trees,
+            report.plants
+        );
+    }
     let (x, y, z) = report.spawn;
     println!("  Spawn: {x} {y} {z}");
 }

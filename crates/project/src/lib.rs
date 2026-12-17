@@ -10,6 +10,7 @@
 //!   tiles load the first time they are read, so large maps open at once.
 
 pub mod brush;
+pub mod paint;
 pub mod preview;
 pub mod render;
 pub mod tile;
@@ -22,9 +23,11 @@ use std::path::{Path, PathBuf};
 
 use bedrock::{GameMode, World};
 use serde::{Deserialize, Serialize};
+use terrain::paint::Feature;
 use terrain::{Grid, Heightmap, Report};
 
 pub use brush::{Dab, Tool};
+pub use paint::{Paint, PaintDab};
 pub use tile::{LayerId, TILE, Tile};
 
 /// What `project.json` says it is.
@@ -609,6 +612,17 @@ impl Project {
         let width = (tx1 - tx0 + 1) as usize * TILE;
         let height = (tz1 - tz0 + 1) as usize * TILE;
         let mut heights = vec![Grid::VOID; width * height];
+        // Painted layers the project has, each with its grid of values.
+        let named = |name: &str| {
+            self.layer_id(name)
+                .map(|id| (id, vec![0u8; width * height]))
+        };
+        let mut terrain = named(paint::TERRAIN_LAYER);
+        let mut biome = named(paint::BIOME_LAYER);
+        let mut features: Vec<(Feature, (LayerId, Vec<u8>))> = Feature::ALL
+            .into_iter()
+            .filter_map(|f| named(f.name()).map(|l| (f, l)))
+            .collect();
         for key in keys {
             let Some(tile) = self.tile(key)? else {
                 continue;
@@ -616,9 +630,17 @@ impl Project {
             let (ox, oz) = ((key.0 - tx0) as usize * TILE, (key.1 - tz0) as usize * TILE);
             for lz in 0..TILE {
                 for lx in 0..TILE {
+                    let i = (oz + lz) * width + ox + lx;
                     let raw = tile.raw_height(lx, lz);
                     if raw != tile::VOID {
-                        heights[(oz + lz) * width + ox + lx] = terrain::generate::to_block(raw);
+                        heights[i] = terrain::generate::to_block(raw);
+                    }
+                    for (id, values) in terrain
+                        .iter_mut()
+                        .chain(biome.iter_mut())
+                        .chain(features.iter_mut().map(|(_, l)| l))
+                    {
+                        values[i] = tile.layer(*id, lx, lz);
                     }
                 }
             }
@@ -629,6 +651,9 @@ impl Project {
             x0: tx0 * TILE as i32,
             z0: tz0 * TILE as i32,
             heights,
+            terrain: terrain.map(|(_, v)| v).unwrap_or_default(),
+            biome: biome.map(|(_, v)| v).unwrap_or_default(),
+            features: features.into_iter().map(|(f, (_, v))| (f, v)).collect(),
         })
     }
 

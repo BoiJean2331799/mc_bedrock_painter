@@ -36,15 +36,26 @@
           <button data-tool="flatten" title="Flatten to the height where you start (4)">Flatten</button>
           <button data-tool="noise" title="Add rough bumps (5)">Noise</button>
         </div>
+        <h2>Paint</h2>
+        <div class="tools" id="paint-tools">
+          <button data-tool="ground" title="Paint ground types such as sand or stone (6)">Ground</button>
+          <button data-tool="biome" title="Paint biomes (7)">Biome</button>
+          <button data-tool="trees" title="Paint trees, grass and flowers (8)">Trees</button>
+        </div>
+        <div id="paint-panel" hidden>
+          <div class="swatches" id="swatches" role="listbox" aria-label="What to paint"></div>
+          <label class="check"><input type="checkbox" id="erase" /> Erase (X)</label>
+        </div>
         <label class="slider">
           <span>Size <output id="radius-out">16</output></span>
           <input id="radius" type="range" min="1" max="200" value="16" />
         </label>
-        <label class="slider">
+        <label class="slider" id="strength-wrap">
           <span>Strength <output id="strength-out">30</output></span>
           <input id="strength" type="range" min="1" max="100" value="30" />
         </label>
         <p class="hint" id="tool-hint"></p>
+        <label class="check"><input type="checkbox" id="show-biomes" /> Show painted biomes on the map</label>
         <h2>Moving around</h2>
         <p class="hint">
           Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to

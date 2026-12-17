@@ -1,7 +1,7 @@
 // The window: toolbar, brush panel, map, status bar and the New and Export dialogs.
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, errorText, type Dab, type Info, type Mode, type Tool } from "./api";
+import { api, errorText, type Dab, type Info, type Mode, type PaintDab, type Palettes, type PaintTool, type Tool } from "./api";
 import { MapView, clamp } from "./map";
 import type { View3D } from "./view3d";
 
@@ -29,6 +29,7 @@ async function set3D(open: boolean) {
       return;
     }
     view3d.setBlocks($<HTMLInputElement>("blocks").checked);
+    if (palettes) view3d.setPalettes(palettes);
   }
   view3dOpen = open;
   view3dWrap.hidden = !open;
@@ -55,6 +56,9 @@ const TOOL_NAMES: Record<Tool, string> = {
   smooth: "Smooth",
   flatten: "Flatten",
   noise: "Noise",
+  ground: "Paint ground",
+  biome: "Paint biome",
+  trees: "Paint trees",
 };
 const TOOL_HINTS: Record<Tool, string> = {
   raise: "Builds the ground up. Hold the button to keep raising.",
@@ -62,19 +66,74 @@ const TOOL_HINTS: Record<Tool, string> = {
   smooth: "Evens out bumps and sharp edges.",
   flatten: "Levels the ground to the height where you started the stroke.",
   noise: "Adds rough, natural-looking bumps.",
+  ground: "Paints the top blocks. Pick a type above; the soil under it changes too.",
+  biome: "Paints the biome, which sets grass and water colours, weather and which animals spawn.",
+  trees: "Each stroke adds more. Dark dots on the map are the exact trees the world gets.",
 };
+const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees"];
+const isPaint = (t: Tool): t is PaintTool => (PAINT_TOOLS as Tool[]).includes(t);
+
+// What each paint tool puts down: a 1-based ground type or biome, or a tree or plant id.
+let palettes: Palettes | null = null;
+const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0 };
+const eraseBox = $<HTMLInputElement>("erase");
+const showBiomes = $<HTMLInputElement>("show-biomes");
+
+function swatchList(t: PaintTool) {
+  if (!palettes) return [];
+  if (t === "ground") return palettes.terrains.map((s, i) => ({ ...s, value: i + 1 }));
+  if (t === "biome") return palettes.biomes.map((s, i) => ({ ...s, value: i + 1 }));
+  return palettes.features.map((s) => ({ ...s, value: s.id }));
+}
+
+function showSwatches() {
+  const box = $("swatches");
+  box.replaceChildren();
+  if (!isPaint(tool)) return;
+  const t = tool;
+  for (const s of swatchList(t)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.classList.toggle("active", s.value === choice[t]);
+    const dot = document.createElement("i");
+    dot.style.background = `rgb(${s.colour.join(",")})`;
+    b.append(dot, s.name);
+    b.addEventListener("click", () => {
+      choice[t] = s.value;
+      showSwatches();
+    });
+    box.append(b);
+  }
+  box.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+}
+
+function updateBiomeView() {
+  map.setBiomes(showBiomes.checked || tool === "biome");
+}
+showBiomes.addEventListener("change", updateBiomeView);
+
+void api.palettes().then((p) => {
+  palettes = p;
+  view3d?.setPalettes(p);
+  showSwatches();
+});
 let tool: Tool = "raise";
 const radiusInput = $<HTMLInputElement>("radius");
 const strengthInput = $<HTMLInputElement>("strength");
 
 function setTool(t: Tool) {
   tool = t;
-  document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((b) => {
+  document.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((b) => {
     b.classList.toggle("active", b.dataset.tool === t);
   });
   $("tool-hint").textContent = TOOL_HINTS[t];
+  $("paint-panel").hidden = !isPaint(t);
+  // Ground types and biomes are painted fully inside the brush; strength is for the rest.
+  $("strength-wrap").hidden = t === "ground" || t === "biome";
+  showSwatches();
+  updateBiomeView();
 }
-document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((b) => {
+document.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((b) => {
   b.addEventListener("click", () => setTool(b.dataset.tool as Tool));
 });
 setTool("raise");
@@ -102,7 +161,8 @@ function dabStrength(): number {
     case "noise":
       return s * 1.5;
     case "smooth":
-      return s; // share of the way to the average around each column
+    case "trees":
+      return s; // share of the way to the average, or to full density
     default:
       return s * 0.5; // share of the way to the target
   }
@@ -356,7 +416,11 @@ exportForm.addEventListener("submit", async (e) => {
   await message(
     `Saved ${report.chunks.toLocaleString()} chunks in ${report.seconds.toFixed(1)} s.\n\n` +
       `Water ${report.water}%, beach ${report.beach}%, grass ${report.grass}%, ` +
-      `cliffs ${report.cliff}%, snow ${report.snow}%.\nYou'll start at ${x} ${y} ${z}.`,
+      `cliffs ${report.cliff}%, snow ${report.snow}%.\n` +
+      (report.trees || report.plants
+        ? `${report.trees.toLocaleString()} trees and ${report.plants.toLocaleString()} plants.\n`
+        : "") +
+      `You'll start at ${x} ${y} ${z}.`,
     { title: "World exported", kind: "info" },
   );
 });
@@ -396,6 +460,7 @@ let holdTimer = 0;
 let strokeTarget = 0;
 let strokeSeed = 0;
 let pending: Omit<Dab, "target">[] = [];
+let pendingPaint: PaintDab[] = [];
 let pumping = false;
 /** Calls to the Rust side for a stroke run one after another, in order. */
 let chain: Promise<unknown> = Promise.resolve();
@@ -420,9 +485,10 @@ function pump() {
   pumping = true;
   queue(async () => {
     try {
-      while (pending.length) {
-        const batch = pending.splice(0).map((d) => ({ ...d, target: strokeTarget }));
-        const changed = await api.dabs(batch);
+      while (pending.length || pendingPaint.length) {
+        const changed = pending.length
+          ? await api.dabs(pending.splice(0).map((d) => ({ ...d, target: strokeTarget })))
+          : await api.paintDabs(pendingPaint.splice(0));
         map.invalidate(changed);
         view3d?.tilesChanged(changed);
       }
@@ -433,7 +499,20 @@ function pump() {
 }
 
 function addDab(x: number, z: number) {
-  pending.push({ tool, x, z, radius: radius(), strength: dabStrength(), seed: strokeSeed });
+  if (isPaint(tool)) {
+    const layer = tool === "ground" ? "terrain" : tool === "biome" ? "biome" : "feature";
+    pendingPaint.push({
+      layer,
+      value: choice[tool],
+      x,
+      z,
+      radius: radius(),
+      strength: dabStrength(),
+      erase: eraseBox.checked,
+    });
+  } else {
+    pending.push({ tool, x, z, radius: radius(), strength: dabStrength(), seed: strokeSeed });
+  }
   lastDabTime = performance.now();
   pump();
 }
@@ -456,7 +535,7 @@ function startStroke(x: number, z: number) {
   painting = true;
   last = { x, z };
   strokeSeed = Math.floor(Math.random() * 2 ** 31);
-  const name = TOOL_NAMES[tool];
+  const name = isPaint(tool) && eraseBox.checked ? TOOL_NAMES[tool].replace("Paint", "Erase") : TOOL_NAMES[tool];
   const flatten = tool === "flatten";
   const sea = info?.settings.sea_level ?? 62;
   queue(() => api.beginStroke(name));
@@ -622,8 +701,10 @@ window.addEventListener("keydown", (e) => {
   } else if (k === "f") {
     map.fit();
     showZoom();
-  } else if (["1", "2", "3", "4", "5"].includes(e.key)) {
-    setTool((["raise", "lower", "smooth", "flatten", "noise"] as Tool[])[Number(e.key) - 1]);
+  } else if (["1", "2", "3", "4", "5", "6", "7", "8"].includes(e.key)) {
+    setTool((["raise", "lower", "smooth", "flatten", "noise", "ground", "biome", "trees"] as Tool[])[Number(e.key) - 1]);
+  } else if (k === "x") {
+    eraseBox.checked = !eraseBox.checked;
   } else if (e.key === "+" || e.key === "=") {
     map.zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1.5);
     showZoom();

@@ -1,0 +1,510 @@
+//! Painted layers: ground types, biomes, trees and plants that override or add to what the
+//! surface rules make. Each is one byte per column:
+//!
+//! - ground type: 0 leaves the surface rules in charge, `n` is [`TERRAINS`]`[n - 1]`;
+//! - biome: 0 leaves the automatic biome, `n` is [`BIOMES`]`[n - 1]`;
+//! - each kind of tree, and plants: how thickly they grow, 0 to 255.
+//!
+//! Where trees and plants go depends only on the column and the density, so the map can
+//! show exactly the trees an export will place.
+
+use bedrock::nbt::Tag;
+use bedrock::{Block, World};
+
+/// A ground type you can paint: the top block and the blocks under it.
+#[derive(Clone, Copy, Debug)]
+pub struct Terrain {
+    pub name: &'static str,
+    /// Block name of the top block, without `minecraft:`.
+    pub top: &'static str,
+    /// Block name of the soil under the top block.
+    pub under: &'static str,
+    /// Map colour.
+    pub colour: [u8; 3],
+    /// Grass and flowers can grow on it.
+    pub plants: bool,
+}
+
+const fn t(
+    name: &'static str,
+    top: &'static str,
+    under: &'static str,
+    colour: [u8; 3],
+    plants: bool,
+) -> Terrain {
+    Terrain {
+        name,
+        top,
+        under,
+        colour,
+        plants,
+    }
+}
+
+/// Every ground type, in the order the app lists them. Painted values are 1-based.
+pub const TERRAINS: [Terrain; 20] = [
+    t("Grass", "grass_block", "dirt", [104, 160, 72], true),
+    t("Dirt", "dirt", "dirt", [134, 96, 67], true),
+    t("Coarse dirt", "coarse_dirt", "dirt", [119, 85, 59], false),
+    t("Podzol", "podzol", "dirt", [91, 63, 24], true),
+    t("Mycelium", "mycelium", "dirt", [111, 99, 107], false),
+    t("Moss", "moss_block", "dirt", [89, 109, 45], true),
+    t("Mud", "mud", "mud", [60, 57, 61], false),
+    t("Sand", "sand", "sand", [219, 207, 157], false),
+    t("Red sand", "red_sand", "red_sand", [190, 102, 33], false),
+    t("Gravel", "gravel", "gravel", [136, 126, 126], false),
+    t("Clay", "clay", "clay", [160, 166, 179], false),
+    t("Stone", "stone", "stone", [125, 125, 125], false),
+    t(
+        "Cobblestone",
+        "cobblestone",
+        "stone",
+        [110, 110, 110],
+        false,
+    ),
+    t(
+        "Mossy cobblestone",
+        "mossy_cobblestone",
+        "stone",
+        [100, 118, 92],
+        false,
+    ),
+    t("Andesite", "andesite", "andesite", [136, 136, 137], false),
+    t("Granite", "granite", "granite", [149, 103, 85], false),
+    t("Diorite", "diorite", "diorite", [188, 188, 188], false),
+    t(
+        "Terracotta",
+        "hardened_clay",
+        "hardened_clay",
+        [152, 94, 67],
+        false,
+    ),
+    t("Snow", "snow", "dirt", [240, 244, 248], false),
+    t(
+        "Packed ice",
+        "packed_ice",
+        "packed_ice",
+        [141, 180, 250],
+        false,
+    ),
+];
+
+/// A biome you can paint, with Bedrock's number for it.
+#[derive(Clone, Copy, Debug)]
+pub struct Biome {
+    pub name: &'static str,
+    pub id: i32,
+    /// Map tint.
+    pub colour: [u8; 3],
+}
+
+const fn b(name: &'static str, id: i32, colour: [u8; 3]) -> Biome {
+    Biome { name, id, colour }
+}
+
+/// Every biome the app lists, by Bedrock's biome numbers. Painted values are 1-based.
+pub const BIOMES: [Biome; 36] = [
+    b("Plains", 1, [141, 179, 96]),
+    b("Sunflower plains", 129, [181, 219, 96]),
+    b("Forest", 4, [5, 102, 33]),
+    b("Flower forest", 132, [45, 142, 73]),
+    b("Birch forest", 27, [48, 116, 68]),
+    b("Old growth birch forest", 155, [88, 156, 108]),
+    b("Dark forest", 29, [64, 81, 26]),
+    b("Taiga", 5, [11, 102, 89]),
+    b("Snowy taiga", 30, [49, 85, 74]),
+    b("Old growth pine taiga", 32, [89, 102, 81]),
+    b("Old growth spruce taiga", 160, [129, 142, 121]),
+    b("Jungle", 21, [83, 123, 9]),
+    b("Sparse jungle", 23, [98, 139, 23]),
+    b("Bamboo jungle", 48, [118, 142, 20]),
+    b("Savanna", 35, [189, 178, 95]),
+    b("Savanna plateau", 36, [167, 157, 100]),
+    b("Windswept savanna", 163, [229, 218, 135]),
+    b("Desert", 2, [250, 148, 24]),
+    b("Badlands", 37, [217, 69, 21]),
+    b("Wooded badlands", 38, [176, 151, 101]),
+    b("Eroded badlands", 165, [255, 109, 61]),
+    b("Swamp", 6, [7, 249, 178]),
+    b("Mangrove swamp", 191, [103, 112, 46]),
+    b("Mushroom fields", 14, [255, 0, 255]),
+    b("Meadow", 186, [96, 164, 69]),
+    b("Cherry grove", 192, [255, 145, 200]),
+    b("Grove", 185, [71, 114, 108]),
+    b("Snowy plains", 12, [255, 255, 255]),
+    b("Ice spikes", 140, [180, 220, 220]),
+    b("Snowy slopes", 184, [196, 196, 196]),
+    b("Jagged peaks", 182, [220, 220, 200]),
+    b("Frozen peaks", 183, [176, 179, 206]),
+    b("Stony peaks", 189, [123, 143, 116]),
+    b("Windswept hills", 3, [96, 96, 96]),
+    b("Windswept forest", 34, [80, 112, 80]),
+    b("Beach", 16, [250, 222, 85]),
+];
+
+/// Something that grows on the ground, painted with a density.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Feature {
+    Oak,
+    Birch,
+    Spruce,
+    Jungle,
+    Acacia,
+    DarkOak,
+    Cherry,
+    /// Grass and flowers.
+    Plants,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 8] = [
+        Feature::Oak,
+        Feature::Birch,
+        Feature::Spruce,
+        Feature::Jungle,
+        Feature::Acacia,
+        Feature::DarkOak,
+        Feature::Cherry,
+        Feature::Plants,
+    ];
+
+    /// The name shown in the app and used for the layer in project files.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::Oak => "Oak trees",
+            Feature::Birch => "Birch trees",
+            Feature::Spruce => "Spruce trees",
+            Feature::Jungle => "Jungle trees",
+            Feature::Acacia => "Acacia trees",
+            Feature::DarkOak => "Dark oak trees",
+            Feature::Cherry => "Cherry trees",
+            Feature::Plants => "Grass and flowers",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Feature> {
+        Feature::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    /// Map colour of a tree's crown, or of plants.
+    pub fn colour(self) -> [u8; 3] {
+        match self {
+            Feature::Oak => [38, 92, 28],
+            Feature::Birch => [92, 128, 58],
+            Feature::Spruce => [32, 66, 46],
+            Feature::Jungle => [40, 110, 20],
+            Feature::Acacia => [100, 120, 30],
+            Feature::DarkOak => [26, 58, 18],
+            Feature::Cherry => [240, 170, 210],
+            Feature::Plants => [120, 180, 80],
+        }
+    }
+
+    fn salt(self) -> u64 {
+        self as u64 + 1
+    }
+
+    fn wood(self) -> &'static str {
+        match self {
+            Feature::Oak | Feature::Plants => "oak",
+            Feature::Birch => "birch",
+            Feature::Spruce => "spruce",
+            Feature::Jungle => "jungle",
+            Feature::Acacia => "acacia",
+            Feature::DarkOak => "dark_oak",
+            Feature::Cherry => "cherry",
+        }
+    }
+}
+
+/// The share of columns that start a tree where a tree layer is painted at full strength.
+pub const TREE_CHANCE: f32 = 0.035;
+/// The share of columns that get a plant where plants are painted at full strength.
+pub const PLANT_CHANCE: f32 = 0.45;
+/// How far a tree reaches from the column it grows from, so builders know how far to look.
+pub const TREE_REACH: i32 = 5;
+
+/// A number from 0 to 1 that depends only on the column and `salt`.
+pub fn hash01(x: i32, z: i32, salt: u64) -> f32 {
+    let mut h = (x as u32 as u64) << 32 | z as u32 as u64;
+    h = h.wrapping_add(salt.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 31;
+    (h >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Whether a tree of this kind starts at the column, given how thickly it is painted there.
+pub fn tree_at(feature: Feature, x: i32, z: i32, density: u8) -> bool {
+    density > 0 && hash01(x, z, feature.salt()) < density as f32 / 255.0 * TREE_CHANCE
+}
+
+/// Whether a plant grows on the column.
+pub fn plant_at(x: i32, z: i32, density: u8) -> bool {
+    density > 0 && hash01(x, z, 99) < density as f32 / 255.0 * PLANT_CHANCE
+}
+
+/// The block ids painted layers place, registered in one world.
+#[derive(Clone, Debug)]
+pub struct Blocks {
+    /// Top and under block of each ground type, in [`TERRAINS`] order.
+    pub terrains: Vec<(u16, u16)>,
+    /// Log and leaves of each tree kind, in [`Feature::ALL`] order (plants included, unused).
+    pub trees: Vec<(u16, u16)>,
+    pub plants: Vec<u16>,
+    pub tall_grass: (u16, u16),
+    pub dirt: u16,
+}
+
+fn leaves(wood: &str) -> Block {
+    Block::new(&format!("{wood}_leaves"))
+        .with("persistent_bit", Tag::bool(false))
+        .with("update_bit", Tag::bool(false))
+}
+
+fn log(wood: &str) -> Block {
+    Block::new(&format!("{wood}_log")).with("pillar_axis", Tag::string("y"))
+}
+
+impl Blocks {
+    pub fn register(world: &mut World) -> Self {
+        let terrains = TERRAINS
+            .iter()
+            .map(|t| (world.id(&Block::new(t.top)), world.id(&Block::new(t.under))))
+            .collect();
+        let trees = Feature::ALL
+            .iter()
+            .map(|f| (world.id(&log(f.wood())), world.id(&leaves(f.wood()))))
+            .collect();
+        let plants = [
+            "short_grass",
+            "short_grass",
+            "short_grass",
+            "short_grass",
+            "short_grass",
+            "short_grass",
+            "fern",
+            "dandelion",
+            "poppy",
+            "cornflower",
+            "azure_bluet",
+            "oxeye_daisy",
+        ]
+        .iter()
+        .map(|n| world.id(&Block::new(n)))
+        .collect();
+        let tall = |upper: bool| Block::new("tall_grass").with("upper_block_bit", Tag::bool(upper));
+        Blocks {
+            terrains,
+            trees,
+            plants,
+            tall_grass: (world.id(&tall(false)), world.id(&tall(true))),
+            dirt: world.id(&Block::new("dirt")),
+        }
+    }
+
+    pub fn log_and_leaves(&self, feature: Feature) -> (u16, u16) {
+        self.trees[feature as usize]
+    }
+
+    /// The plant for a column: mostly short grass, some tall grass and flowers. Returns the
+    /// lower block and, for tall grass, the upper one.
+    pub fn plant(&self, x: i32, z: i32) -> (u16, Option<u16>) {
+        let r = hash01(x, z, 1234);
+        if r < 0.12 {
+            return (self.tall_grass.0, Some(self.tall_grass.1));
+        }
+        let i = (hash01(x, z, 4321) * self.plants.len() as f32) as usize;
+        (self.plants[i.min(self.plants.len() - 1)], None)
+    }
+}
+
+/// One block of a tree, relative to the top of the ground it grows from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub dx: i32,
+    pub dy: i32,
+    pub dz: i32,
+    /// A log; otherwise leaves.
+    pub log: bool,
+}
+
+/// The blocks of a tree growing at (`x`, `z`). `dy` 1 is the block above the ground. The
+/// shape depends only on the kind and the column, so neighbouring chunks agree on it.
+pub fn tree_shape(feature: Feature, x: i32, z: i32) -> Vec<Part> {
+    let r = |salt: u64| hash01(x, z, 1000 + salt);
+    let mut parts = Vec::new();
+    let trunk = |parts: &mut Vec<Part>, dx: i32, dz: i32, from: i32, to: i32| {
+        for dy in from..=to {
+            parts.push(Part {
+                dx,
+                dy,
+                dz,
+                log: true,
+            });
+        }
+    };
+    // A square layer of leaves with the corners left out, some at random.
+    let layer = |parts: &mut Vec<Part>, cx: i32, cz: i32, dy: i32, rad: i32, salt: u64| {
+        for dz in -rad..=rad {
+            for dx in -rad..=rad {
+                let corner = dx.abs() == rad && dz.abs() == rad;
+                if corner && (rad == 1 || hash01(x + dx, z + dz, salt + dy as u64) < 0.6) {
+                    continue;
+                }
+                if rad >= 3 && dx.abs() + dz.abs() > rad + 1 {
+                    continue;
+                }
+                parts.push(Part {
+                    dx: cx + dx,
+                    dy,
+                    dz: cz + dz,
+                    log: false,
+                });
+            }
+        }
+    };
+    match feature {
+        Feature::Oak | Feature::Birch | Feature::Jungle => {
+            let h = match feature {
+                Feature::Oak => 4 + (r(1) * 3.0) as i32,
+                Feature::Birch => 5 + (r(1) * 3.0) as i32,
+                _ => 7 + (r(1) * 5.0) as i32,
+            };
+            let wide = if feature == Feature::Jungle { 3 } else { 2 };
+            layer(&mut parts, 0, 0, h - 2, wide, 7);
+            layer(&mut parts, 0, 0, h - 1, 2, 11);
+            layer(&mut parts, 0, 0, h, 1, 13);
+            layer(&mut parts, 0, 0, h + 1, 1, 17);
+            trunk(&mut parts, 0, 0, 1, h);
+        }
+        Feature::Spruce => {
+            let h = 6 + (r(1) * 4.0) as i32;
+            let mut rad = 1;
+            for dy in (2..=h).rev() {
+                layer(&mut parts, 0, 0, dy, rad, 19);
+                rad = if rad >= 2 || dy % 2 == 0 { 1 } else { rad + 1 };
+                if dy < h - 2 && dy % 2 == 1 {
+                    rad = 2;
+                }
+            }
+            parts.push(Part {
+                dx: 0,
+                dy: h + 1,
+                dz: 0,
+                log: false,
+            });
+            trunk(&mut parts, 0, 0, 1, h - 1);
+        }
+        Feature::Acacia => {
+            let h = 4 + (r(1) * 2.0) as i32;
+            let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+            let (sx, sz) = dirs[(r(2) * 4.0) as usize % 4];
+            trunk(&mut parts, 0, 0, 1, h);
+            let (tx, tz) = (sx * 2, sz * 2);
+            trunk(&mut parts, sx, sz, h + 1, h + 1);
+            trunk(&mut parts, tx, tz, h + 2, h + 2);
+            layer(&mut parts, tx, tz, h + 2, 2, 23);
+            layer(&mut parts, tx, tz, h + 3, 1, 29);
+        }
+        Feature::DarkOak => {
+            let h = 6 + (r(1) * 3.0) as i32;
+            layer(&mut parts, 0, 0, h - 1, 3, 31);
+            layer(&mut parts, 0, 0, h, 3, 37);
+            layer(&mut parts, 0, 0, h + 1, 2, 41);
+            for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                trunk(&mut parts, dx, dz, 1, h);
+            }
+        }
+        Feature::Cherry => {
+            let h = 5 + (r(1) * 2.0) as i32;
+            layer(&mut parts, 0, 0, h - 1, 3, 43);
+            layer(&mut parts, 0, 0, h, 3, 47);
+            layer(&mut parts, 0, 0, h + 1, 2, 53);
+            trunk(&mut parts, 0, 0, 1, h);
+        }
+        Feature::Plants => {}
+    }
+    // Leaves where a log goes are left out.
+    let logs: Vec<(i32, i32, i32)> = parts
+        .iter()
+        .filter(|p| p.log)
+        .map(|p| (p.dx, p.dy, p.dz))
+        .collect();
+    parts.retain(|p| p.log || !logs.contains(&(p.dx, p.dy, p.dz)));
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_are_numbered_from_one_and_names_are_unique() {
+        let mut names: Vec<_> = TERRAINS.iter().map(|t| t.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), TERRAINS.len());
+        let mut ids: Vec<_> = BIOMES.iter().map(|b| b.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), BIOMES.len(), "each biome once");
+        for f in Feature::ALL {
+            assert_eq!(Feature::from_name(f.name()), Some(f));
+        }
+    }
+
+    #[test]
+    fn hash_is_spread_out() {
+        let n = 10_000;
+        let below: usize = (0..n)
+            .filter(|&i| hash01(i % 100, i / 100, 5) < 0.25)
+            .count();
+        assert!((2_000..3_000).contains(&below), "{below}");
+    }
+
+    #[test]
+    fn tree_density_follows_the_paint() {
+        let count = |d: u8| {
+            (0..200)
+                .flat_map(|z| (0..200).map(move |x| (x, z)))
+                .filter(|&(x, z)| tree_at(Feature::Oak, x, z, d))
+                .count()
+        };
+        assert_eq!(count(0), 0);
+        let full = count(255);
+        let expected = (40_000.0 * TREE_CHANCE) as usize;
+        assert!(
+            full > expected * 8 / 10 && full < expected * 12 / 10,
+            "{full}"
+        );
+        assert!(count(64) < full / 2);
+    }
+
+    #[test]
+    fn trees_have_a_trunk_on_the_ground_and_stay_within_reach() {
+        for f in Feature::ALL {
+            if f == Feature::Plants {
+                continue;
+            }
+            for i in 0..50 {
+                let parts = tree_shape(f, i * 7, i * 13);
+                assert!(
+                    parts
+                        .iter()
+                        .any(|p| p.log && p.dy == 1 && p.dx == 0 && p.dz == 0)
+                );
+                assert!(parts.iter().any(|p| !p.log), "{f:?} has leaves");
+                for p in &parts {
+                    assert!(
+                        p.dx.abs() <= TREE_REACH && p.dz.abs() <= TREE_REACH,
+                        "{f:?}"
+                    );
+                    assert!(p.dy >= 1);
+                }
+            }
+        }
+    }
+}

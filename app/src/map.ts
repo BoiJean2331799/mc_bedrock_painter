@@ -37,6 +37,8 @@ export class MapView {
   private frame = 0;
   private dirty = true;
   private generation = 0;
+  /** Painted biomes are tinted in when true. */
+  private biomes = false;
   /** Called after each draw, so the 3D view can follow the map. */
   onDraw: (() => void) | null = null;
 
@@ -76,8 +78,9 @@ export class MapView {
   invalidate(tiles: [number, number][]) {
     const marked = new Set<string>();
     for (const [x, z] of tiles) {
-      // Shading reads the north-west neighbour, so the tiles east and south change too.
-      for (const [dx, dz] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      // Shading reads the north-west neighbour and tree crowns reach a little past a
+      // tile's edge, so the tiles all around change too.
+      for (const [dx, dz] of [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, -1], [1, -1], [-1, 1]]) {
         const k = key(x + dx, z + dz);
         if (this.tiles.has(k) && !marked.has(k)) {
           marked.add(k);
@@ -86,6 +89,13 @@ export class MapView {
       }
     }
     if (marked.size) this.redraw();
+  }
+
+  /** Shows or hides painted biomes. */
+  setBiomes(on: boolean) {
+    if (on === this.biomes) return;
+    this.biomes = on;
+    this.invalidateAll();
   }
 
   invalidateAll() {
@@ -273,7 +283,7 @@ export class MapView {
     this.loading.add(cacheKey);
     try {
       const [x, z] = tile.split(",").map(Number);
-      const bytes = new Uint8ClampedArray(await api.tileImage(x, z, lod));
+      const bytes = new Uint8ClampedArray(await api.tileImage(x, z, lod, this.biomes));
       if (generation !== this.generation) return;
       const side = TILE >> lod;
       const bitmap =

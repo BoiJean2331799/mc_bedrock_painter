@@ -6,7 +6,8 @@ use bedrock::{Chunk, GameMode, World};
 use rayon::prelude::*;
 
 use crate::heightmap::Heightmap;
-use crate::surface::{Ground, Palette, Rules, build_column};
+use crate::paint::{self, BIOMES, Feature, TERRAINS, TREE_REACH};
+use crate::surface::{Ground, Palette, Rules, SOIL_DEPTH, build_column};
 
 /// How a heightmap becomes terrain.
 #[derive(Clone, Debug)]
@@ -114,6 +115,10 @@ pub struct Report {
     pub grass: usize,
     pub cliff: usize,
     pub snow: usize,
+    /// Columns with a painted ground type.
+    pub painted: usize,
+    pub trees: usize,
+    pub plants: usize,
     pub lowest: i32,
     pub highest: i32,
     pub snow_line: i32,
@@ -139,6 +144,9 @@ impl Report {
         self.grass += other.grass;
         self.cliff += other.cliff;
         self.snow += other.snow;
+        self.painted += other.painted;
+        self.trees += other.trees;
+        self.plants += other.plants;
         self
     }
 
@@ -149,8 +157,9 @@ impl Report {
 }
 
 /// A rectangle of columns to build: the block y of each column's top, in row order (x
-/// first), with [`Grid::VOID`] for columns that stay empty.
-#[derive(Clone, Debug)]
+/// first), with [`Grid::VOID`] for columns that stay empty, and any painted layers in the
+/// same order (see [`paint`]). An empty layer means nothing is painted.
+#[derive(Clone, Debug, Default)]
 pub struct Grid {
     pub width: usize,
     pub height: usize,
@@ -158,6 +167,12 @@ pub struct Grid {
     pub x0: i32,
     pub z0: i32,
     pub heights: Vec<i32>,
+    /// Painted ground type of each column: 0 for none, else 1 + an index into [`TERRAINS`].
+    pub terrain: Vec<u8>,
+    /// Painted biome of each column: 0 for none, else 1 + an index into [`BIOMES`].
+    pub biome: Vec<u8>,
+    /// How thickly each tree kind or plants grow, 0 to 255 per column.
+    pub features: Vec<(Feature, Vec<u8>)>,
 }
 
 impl Grid {
@@ -173,7 +188,18 @@ impl Grid {
             x0: -(width as i32 / 2),
             z0: -(height as i32 / 2),
             heights,
+            ..Grid::default()
         }
+    }
+
+    fn index(&self, px: i32, pz: i32) -> Option<usize> {
+        (px >= 0 && pz >= 0 && px < self.width as i32 && pz < self.height as i32)
+            .then(|| pz as usize * self.width + px as usize)
+    }
+
+    /// A painted layer's value at a column, 0 outside the grid or when nothing is painted.
+    fn value(layer: &[u8], i: Option<usize>) -> u8 {
+        i.and_then(|i| layer.get(i).copied()).unwrap_or(0)
     }
 
     /// The top of a column, by position inside the grid; `None` outside it or for void.
@@ -226,11 +252,25 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
     let positions: Vec<(i32, i32)> = chunk_range(z0, h)
         .flat_map(|cz| chunk_range(x0, w).map(move |cx| (cx, cz)))
         .collect();
+    let painted = paint::Blocks::register(&mut world);
+    let terrain_at = |px: i32, pz: i32| Grid::value(&grid.terrain, grid.index(px, pz));
+    let trees: Vec<&(Feature, Vec<u8>)> = grid
+        .features
+        .iter()
+        .filter(|(f, _)| *f != Feature::Plants)
+        .collect();
+    let plants = grid
+        .features
+        .iter()
+        .find(|(f, _)| *f == Feature::Plants)
+        .map(|(_, d)| d.as_slice());
     let built: Vec<(i32, i32, Chunk, Report)> = positions
         .par_iter()
         .filter_map(|&(cx, cz)| {
             let mut chunk = Chunk::new();
             let mut report = Report::default();
+            // Columns whose top grass or flowers may grow on, for plants below.
+            let mut grassy = [false; 256];
             for lz in 0..16 {
                 for lx in 0..16 {
                     let (px, pz) = (cx * 16 + lx - x0, cz * 16 + lz - z0);
@@ -246,13 +286,33 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
                         &ids,
                         settings.sea_level,
                     );
+                    let t = terrain_at(px, pz);
+                    let dry = top >= settings.sea_level;
+                    if let Some(kind) = (t as usize).checked_sub(1).filter(|&i| i < TERRAINS.len())
+                    {
+                        // The painted type replaces the top block and the soil under it.
+                        let (top_id, under) = painted.terrains[kind];
+                        chunk.fill_column(
+                            lx as usize,
+                            lz as usize,
+                            top - SOIL_DEPTH,
+                            top - 1,
+                            under,
+                        );
+                        chunk.set(lx as usize, top, lz as usize, top_id);
+                        report.painted += 1;
+                        grassy[(lx + lz * 16) as usize] = dry && TERRAINS[kind].plants;
+                    } else {
+                        grassy[(lx + lz * 16) as usize] = ground == Ground::Grass;
+                    }
                     report.add(ground);
                 }
             }
             if report.columns == 0 {
                 return None;
             }
-            // One biome per chunk for now: ocean when mostly water, beach when mostly sand.
+            // One automatic biome per chunk: ocean when mostly water, beach when mostly
+            // sand. Painted columns get their own.
             let biome = if report.water * 2 > report.columns {
                 biomes::OCEAN
             } else if report.beach * 2 > report.columns {
@@ -261,6 +321,100 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
                 biomes::PLAINS
             };
             chunk.set_biome(biome);
+            if !grid.biome.is_empty() {
+                for lz in 0..16 {
+                    for lx in 0..16 {
+                        let i = grid.index(cx * 16 + lx - x0, cz * 16 + lz - z0);
+                        if let Some(b) = (Grid::value(&grid.biome, i) as usize)
+                            .checked_sub(1)
+                            .and_then(|b| BIOMES.get(b))
+                        {
+                            chunk.set_column_biome(lx as usize, lz as usize, b.id);
+                        }
+                    }
+                }
+            }
+
+            // Trees: every tree whose blocks can reach this chunk, in the same order in
+            // every chunk, so trees that cross a chunk's edge come out the same on both sides.
+            let (bx, bz) = (cx * 16, cz * 16);
+            let in_chunk =
+                |x: i32, z: i32| (bx..bx + 16).contains(&x) && (bz..bz + 16).contains(&z);
+            for wz in bz - TREE_REACH..bz + 16 + TREE_REACH {
+                for wx in bx - TREE_REACH..bx + 16 + TREE_REACH {
+                    let (px, pz) = (wx - x0, wz - z0);
+                    let i = grid.index(px, pz);
+                    for (feature, density) in &trees {
+                        if !paint::tree_at(*feature, wx, wz, Grid::value(density, i)) {
+                            continue;
+                        }
+                        let Some((top, _)) = ground_at(px, pz) else {
+                            continue;
+                        };
+                        if top < settings.sea_level {
+                            continue;
+                        }
+                        let (log, leaves) = painted.log_and_leaves(*feature);
+                        if in_chunk(wx, wz) {
+                            report.trees += 1;
+                            // Trees stand on dirt, not grass.
+                            let (lx, lz) = ((wx - bx) as usize, (wz - bz) as usize);
+                            if chunk.get(lx, top, lz) == ids.grass {
+                                chunk.set(lx, top, lz, painted.dirt);
+                            }
+                        }
+                        for part in paint::tree_shape(*feature, wx, wz) {
+                            let (x, z) = (wx + part.dx, wz + part.dz);
+                            if !in_chunk(x, z) {
+                                continue;
+                            }
+                            let (lx, lz, y) = ((x - bx) as usize, (z - bz) as usize, top + part.dy);
+                            let here = chunk.get(lx, y, lz);
+                            if part.log {
+                                if here == 0 || painted.trees.iter().any(|t| t.1 == here) {
+                                    chunk.set(lx, y, lz, log);
+                                }
+                            } else if here == 0 {
+                                chunk.set(lx, y, lz, leaves);
+                            }
+                        }
+                        // One tree per column, the first kind in the list that grows there.
+                        break;
+                    }
+                }
+            }
+
+            // Plants, on grassy dry columns where nothing stands yet.
+            if let Some(density) = plants {
+                for lz in 0..16 {
+                    for lx in 0..16 {
+                        let (wx, wz) = (bx + lx, bz + lz);
+                        let i = grid.index(wx - x0, wz - z0);
+                        if !grassy[(lx + lz * 16) as usize]
+                            || !paint::plant_at(wx, wz, Grid::value(density, i))
+                        {
+                            continue;
+                        }
+                        let Some((top, _)) = ground_at(wx - x0, wz - z0) else {
+                            continue;
+                        };
+                        let (ux, uz) = (lx as usize, lz as usize);
+                        if chunk.get(ux, top + 1, uz) != 0 {
+                            continue;
+                        }
+                        let (lower, upper) = painted.plant(wx, wz);
+                        match upper {
+                            Some(u) if chunk.get(ux, top + 2, uz) == 0 => {
+                                chunk.set(ux, top + 1, uz, lower);
+                                chunk.set(ux, top + 2, uz, u);
+                            }
+                            Some(_) => continue,
+                            None => chunk.set(ux, top + 1, uz, lower),
+                        }
+                        report.plants += 1;
+                    }
+                }
+            }
             chunk.compact();
             Some((cx, cz, chunk, report))
         })
@@ -353,6 +507,7 @@ mod tests {
             x0: 0,
             z0: 0,
             heights,
+            ..Grid::default()
         };
         let (world, report) = generate_grid(&grid, &Settings::default()).unwrap();
         assert_eq!(report.columns, 400);
@@ -402,5 +557,113 @@ mod tests {
         assert!(sx.abs() <= 2 && sz.abs() <= 2, "{:?}", report.spawn);
         assert!(sy > 62);
         assert_eq!(world.top_y(sx, sz), Some(sy - 1));
+    }
+
+    #[test]
+    fn painted_layers_reach_the_world() {
+        // 64 x 64 of flat land at y 70, sea at 62. Left half painted red sand and desert,
+        // right half full of oak trees and plants.
+        let (w, h) = (64usize, 64usize);
+        let mut grid = Grid {
+            width: w,
+            height: h,
+            x0: 0,
+            z0: 0,
+            heights: vec![70; w * h],
+            ..Grid::default()
+        };
+        let red_sand = TERRAINS.iter().position(|t| t.name == "Red sand").unwrap() as u8 + 1;
+        let desert = BIOMES.iter().position(|b| b.name == "Desert").unwrap() as u8 + 1;
+        grid.terrain = (0..w * h)
+            .map(|i| if i % w < 32 { red_sand } else { 0 })
+            .collect();
+        grid.biome = (0..w * h)
+            .map(|i| if i % w < 32 { desert } else { 0 })
+            .collect();
+        let right: Vec<u8> = (0..w * h)
+            .map(|i| if i % w >= 32 { 255 } else { 0 })
+            .collect();
+        grid.features = vec![(Feature::Oak, right.clone()), (Feature::Plants, right)];
+        let (mut world, report) = generate_grid(&grid, &Settings::default()).unwrap();
+        assert_eq!(report.painted, 32 * 64);
+        assert!(report.trees > 20 && report.trees < 120, "{report:?}");
+        assert!(report.plants > 300, "{report:?}");
+
+        let sand = world.id(&bedrock::Block::new("red_sand"));
+        assert_eq!(world.get(5, 70, 5), sand);
+        assert_eq!(world.get(5, 68, 5), sand, "the soil under it too");
+        assert_eq!(world.get(5, 71, 5), 0, "no plants on sand");
+        let grass = world.id(&blocks::grass_block());
+        assert_eq!(world.get(40, 70, 40), grass);
+
+        // Biomes: chunk 0 is desert everywhere, chunk 2 (x 32 to 47) is plains.
+        let biomes = World::read_biomes(&world.data3d_of(0, 0).unwrap()).unwrap();
+        assert!(biomes.iter().all(|&b| b == 2), "{biomes:?}");
+        let plains = World::read_biomes(&world.data3d_of(2, 0).unwrap()).unwrap();
+        assert!(plains.iter().all(|&b| b == 1));
+
+        // Every trunk stands on dirt; logs and leaves exist on the right only.
+        let log =
+            world
+                .id(&bedrock::Block::new("oak_log")
+                    .with("pillar_axis", bedrock::nbt::Tag::string("y")));
+        let dirt = world.id(&blocks::dirt());
+        let mut trunks = 0;
+        for z in 0..64 {
+            for x in 0..64 {
+                if world.get(x, 71, z) == log {
+                    trunks += 1;
+                    assert!(x >= 32);
+                    assert_eq!(world.get(x, 70, z), dirt);
+                }
+            }
+        }
+        assert_eq!(trunks, report.trees);
+    }
+
+    #[test]
+    fn trees_across_a_chunk_edge_are_whole() {
+        // A strip one tree wide at x 16, the chunk edge, so its crown spans two chunks.
+        let (w, h) = (48usize, 48usize);
+        let mut density = vec![0u8; w * h];
+        let mut origin = None;
+        'find: for z in 6..42 {
+            for x in 15..18 {
+                if paint::tree_at(Feature::Oak, x, z, 255) {
+                    density[z as usize * w + x as usize] = 255;
+                    origin = Some((x, z));
+                    break 'find;
+                }
+            }
+        }
+        let (ox, oz) = origin.expect("a tree somewhere along x 15 to 17");
+        let grid = Grid {
+            width: w,
+            height: h,
+            x0: 0,
+            z0: 0,
+            heights: vec![70; w * h],
+            features: vec![(Feature::Oak, density)],
+            ..Grid::default()
+        };
+        let (mut world, _) = generate_grid(&grid, &Settings::default()).unwrap();
+        let leaves = world.id(&bedrock::Block::new("oak_leaves")
+            .with("persistent_bit", bedrock::nbt::Tag::bool(false))
+            .with("update_bit", bedrock::nbt::Tag::bool(false)));
+        for part in paint::tree_shape(Feature::Oak, ox, oz) {
+            let id = world.get(ox + part.dx, 70 + part.dy, oz + part.dz);
+            assert_ne!(id, 0, "{part:?}");
+            if !part.log {
+                assert_eq!(id, leaves, "{part:?}");
+            }
+        }
+        let xs: Vec<i32> = paint::tree_shape(Feature::Oak, ox, oz)
+            .iter()
+            .map(|p| ox + p.dx)
+            .collect();
+        assert!(
+            xs.iter().any(|&x| x < 16) && xs.iter().any(|&x| x >= 16),
+            "the crown spans chunks 0 and 1"
+        );
     }
 }

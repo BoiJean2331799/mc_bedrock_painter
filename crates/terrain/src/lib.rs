@@ -3,11 +3,13 @@
 //! - [`heightmap`]: reads 8 and 16-bit PNG heightmaps, reports their range and rescales them
 //! - [`surface`]: decides what each column is made of (grass, sand, stone, snow, water)
 //! - [`generate`]: builds the world, one chunk per task, on every core
+//! - [`paint`]: painted ground types, biomes, trees and plants
 //! - [`island`]: draws a test island heightmap, so the tool can be tried without one
 
 pub mod generate;
 pub mod heightmap;
 pub mod island;
+pub mod paint;
 pub mod surface;
 
 pub use generate::{Grid, Report, Settings, generate, generate_grid};

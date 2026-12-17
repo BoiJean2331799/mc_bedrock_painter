@@ -70,3 +70,8 @@ Ideas suggested while building, worked on after the phases above.
   stack, so it can come in nearly as is; saving moves to the app's save dialog, three.js goes to
   one version, and the pack folder picker needs a check on Mac. Later: place a structure on the
   map and export it into the world (a new object layer in `project`). (Suggested Dec 17, 2026)
+- Brush shapes, like WorldPainter's: a brush picker for every tool. Round or square, a choice of
+  edge fade (hard, smooth, spike), and custom brushes from a greyscale picture (mountain range,
+  crater, rocks) that can be turned and resized, plus a few built-in ones. Today every tool uses
+  one round brush (`brush::falloff`); a picture brush becomes another source for the weight
+  per block. (Suggested Dec 17, 2026)

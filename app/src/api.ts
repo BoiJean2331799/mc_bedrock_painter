@@ -1,0 +1,88 @@
+// Typed calls to the app's Rust side (app/src-tauri/src/lib.rs).
+import { invoke } from "@tauri-apps/api/core";
+
+export type Mode = "creative" | "survival" | "adventure";
+export type Tool = "raise" | "lower" | "smooth" | "flatten" | "noise";
+
+export interface Settings {
+  name: string;
+  sea_level: number;
+  snow_line: number | null;
+  game_mode: Mode;
+}
+
+export interface Info {
+  settings: Settings;
+  path: string | null;
+  unsaved: boolean;
+  tiles: [number, number][];
+  undo: string | null;
+  redo: string | null;
+}
+
+export interface HeightmapInfo {
+  width: number;
+  height: number;
+  bit_depth: number;
+  min: number;
+  max: number;
+  max_value: number;
+  distinct: number;
+}
+
+export interface ImportOptions {
+  path: string;
+  name: string;
+  min_y: number;
+  max_y: number;
+  keep_range: boolean;
+  sea_level: number;
+  snow_line: number | null;
+  scale: number;
+  blur: number;
+}
+
+export interface Dab {
+  tool: Tool;
+  x: number;
+  z: number;
+  radius: number;
+  strength: number;
+  target: number;
+  seed: number;
+}
+
+export interface ExportReport {
+  chunks: number;
+  water: number;
+  beach: number;
+  grass: number;
+  cliff: number;
+  snow: number;
+  spawn: [number, number, number];
+  seconds: number;
+}
+
+export const api = {
+  info: () => invoke<Info | null>("info"),
+  heightmapInfo: (path: string) => invoke<HeightmapInfo>("heightmap_info", { path }),
+  newFromHeightmap: (options: ImportOptions) => invoke<Info>("new_from_heightmap", { options }),
+  newFlat: (name: string, width: number, height: number, ground: number, seaLevel: number) =>
+    invoke<Info>("new_flat", { name, width, height, ground, seaLevel }),
+  openProject: (path: string) => invoke<Info>("open_project", { path }),
+  saveProject: (path: string | null) => invoke<Info>("save_project", { path }),
+  setSettings: (settings: Settings) => invoke<Info>("set_settings", { settings }),
+  tileImage: (x: number, z: number, lod: number) => invoke<ArrayBuffer>("tile_image", { x, z, lod }),
+  heightAt: (x: number, z: number) => invoke<number | null>("height_at", { x, z }),
+  beginStroke: (name: string) => invoke<void>("begin_stroke", { name }),
+  dabs: (dabs: Dab[]) => invoke<[number, number][]>("dabs", { dabs }),
+  endStroke: () => invoke<Info>("end_stroke"),
+  undo: () => invoke<Info>("undo"),
+  redo: () => invoke<Info>("redo"),
+  exportWorld: (path: string, folder: boolean) => invoke<ExportReport>("export_world", { path, folder }),
+};
+
+/** The text of an error from the Rust side. */
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+}

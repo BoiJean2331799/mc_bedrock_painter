@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bedrock Painter</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <div class="group">
+        <button id="btn-new" title="New project (Ctrl+N)">New</button>
+        <button id="btn-open" title="Open a project (Ctrl+O)">Open</button>
+        <button id="btn-save" title="Save (Ctrl+S)">Save</button>
+        <button id="btn-save-as" title="Save as (Ctrl+Shift+S)">Save as</button>
+      </div>
+      <div class="group">
+        <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+      </div>
+      <div class="group">
+        <button id="btn-fit" title="Show the whole map (F)">Fit</button>
+        <button id="btn-export" class="primary" title="Export a Bedrock world (Ctrl+E)">Export world</button>
+      </div>
+      <div class="title" id="project-title">No project open</div>
+    </header>
+
+    <main>
+      <aside class="panel" id="tool-panel">
+        <h2>Brush</h2>
+        <div class="tools" id="tools">
+          <button data-tool="raise" title="Raise (1)">Raise</button>
+          <button data-tool="lower" title="Lower (2)">Lower</button>
+          <button data-tool="smooth" title="Smooth (3)">Smooth</button>
+          <button data-tool="flatten" title="Flatten to the height where you start (4)">Flatten</button>
+          <button data-tool="noise" title="Add rough bumps (5)">Noise</button>
+        </div>
+        <label class="slider">
+          <span>Size <output id="radius-out">16</output></span>
+          <input id="radius" type="range" min="1" max="200" value="16" />
+        </label>
+        <label class="slider">
+          <span>Strength <output id="strength-out">30</output></span>
+          <input id="strength" type="range" min="1" max="100" value="30" />
+        </label>
+        <p class="hint" id="tool-hint"></p>
+        <h2>Moving around</h2>
+        <p class="hint">
+          Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to
+          move. Press [ and ] to change the brush size.
+        </p>
+      </aside>
+
+      <section class="map-wrap">
+        <canvas id="map"></canvas>
+        <div class="empty" id="empty">
+          <p>Start with a heightmap picture or a flat world.</p>
+          <button id="btn-new-empty" class="primary">New project</button>
+          <button id="btn-open-empty">Open a project</button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span id="st-pos">x –, z –</span>
+      <span id="st-height">height –</span>
+      <span id="st-zoom">zoom –</span>
+      <span id="st-msg" class="msg"></span>
+      <span id="st-saved"></span>
+    </footer>
+
+    <div class="busy" id="busy" hidden><div class="spinner"></div><p id="busy-text">Working…</p></div>
+
+    <dialog id="new-dialog">
+      <form method="dialog" id="new-form">
+        <h2>New project</h2>
+        <div class="tabs">
+          <label><input type="radio" name="kind" value="heightmap" checked /> From a heightmap</label>
+          <label><input type="radio" name="kind" value="flat" /> Flat</label>
+        </div>
+        <label class="field">World name <input name="name" value="My world" required /></label>
+
+        <fieldset id="hm-fields">
+          <div class="row">
+            <button type="button" id="hm-choose">Choose a PNG…</button>
+            <span id="hm-info" class="hint">No picture chosen.</span>
+          </div>
+          <div class="grid">
+            <label class="field">Lowest y <input name="min_y" type="number" value="30" /></label>
+            <label class="field">Highest y <input name="max_y" type="number" value="140" /></label>
+            <label class="field">Sea level <input name="hm_sea" type="number" value="62" /></label>
+            <label class="field">Snow line <input name="snow" type="number" placeholder="automatic" /></label>
+            <label class="field">Scale <input name="scale" type="number" value="1" step="0.25" min="0.25" max="16" /></label>
+            <label class="field">Blur <input name="blur" type="number" value="0" min="0" max="32" /></label>
+          </div>
+          <label class="check"><input name="keep_range" type="checkbox" /> Keep the image's full range (black is the lowest y, white the highest)</label>
+        </fieldset>
+
+        <fieldset id="flat-fields" hidden>
+          <div class="grid">
+            <label class="field">Width (blocks) <input name="width" type="number" value="1024" min="16" max="16384" /></label>
+            <label class="field">Length (blocks) <input name="length" type="number" value="1024" min="16" max="16384" /></label>
+            <label class="field">Ground y <input name="ground" type="number" value="64" /></label>
+            <label class="field">Sea level <input name="flat_sea" type="number" value="62" /></label>
+          </div>
+        </fieldset>
+
+        <p class="error" id="new-error"></p>
+        <menu>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="ok" class="primary" id="new-ok">Create</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="export-dialog">
+      <form method="dialog" id="export-form">
+        <h2>Export a Bedrock world</h2>
+        <label class="field">World name <input name="name" required /></label>
+        <div class="grid">
+          <label class="field">Game mode
+            <select name="mode">
+              <option value="creative">Creative</option>
+              <option value="survival">Survival</option>
+              <option value="adventure">Adventure</option>
+            </select>
+          </label>
+          <label class="field">Sea level <input name="sea" type="number" /></label>
+          <label class="field">Snow line <input name="snow" type="number" placeholder="automatic" /></label>
+          <label class="field">Save as
+            <select name="format">
+              <option value="mcworld">.mcworld file</option>
+              <option value="folder">World folder (for a server)</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">A .mcworld file opens in Minecraft. A world folder goes in your server's
+          <code>worlds</code> folder.</p>
+        <p class="error" id="export-error"></p>
+        <menu>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="ok" class="primary">Export…</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

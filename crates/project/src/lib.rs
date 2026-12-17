@@ -9,6 +9,8 @@
 //!   and one `tiles/X_Z.tile` per tile. Opening a project reads only `project.json`;
 //!   tiles load the first time they are read, so large maps open at once.
 
+pub mod brush;
+pub mod render;
 pub mod tile;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -21,6 +23,7 @@ use bedrock::{GameMode, World};
 use serde::{Deserialize, Serialize};
 use terrain::{Grid, Heightmap, Report};
 
+pub use brush::{Dab, Tool};
 pub use tile::{LayerId, TILE, Tile};
 
 /// What `project.json` says it is.
@@ -242,6 +245,23 @@ impl Project {
         Ok(project)
     }
 
+    /// A flat project, `width` x `height` columns at height `y`, centred on x = 0, z = 0.
+    pub fn flat(settings: Settings, width: usize, height: usize, y: f32) -> Result<Self> {
+        if width == 0 || height == 0 || width > 16384 || height > 16384 {
+            return Err(Error::Format(
+                "the size must be 1 to 16384 blocks a side".into(),
+            ));
+        }
+        let mut project = Project::new(settings);
+        let (x0, z0) = (-(width as i32 / 2), -(height as i32 / 2));
+        for z in z0..z0 + height as i32 {
+            for x in x0..x0 + width as i32 {
+                project.set_height(x, z, Some(y))?;
+            }
+        }
+        Ok(project)
+    }
+
     pub fn set_undo_budget(&mut self, bytes: usize) {
         self.history.budget = bytes;
         self.history.trim();
@@ -250,6 +270,11 @@ impl Project {
     /// True when something changed since the project was last saved or opened.
     pub fn has_unsaved_changes(&self) -> bool {
         self.unsaved
+    }
+
+    /// Records a change made outside the project's own methods, such as to `settings`.
+    pub fn mark_unsaved(&mut self) {
+        self.unsaved = true;
     }
 
     /// Where the project was last saved or opened from.

@@ -1,0 +1,395 @@
+//! The app's Rust side. It holds the open project and answers the window's requests:
+//! new, open, save, map pictures, brush dabs, undo, redo and export. Slow work (import,
+//! save, export) runs on a background thread so the window stays responsive.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use project::{Dab, Mode, Project, Settings, Tool};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use tauri::ipc::Response;
+use terrain::Heightmap;
+
+#[derive(Default)]
+struct Session {
+    project: Option<Project>,
+}
+
+type Shared = Arc<Mutex<Session>>;
+
+fn lock(state: &Shared) -> MutexGuard<'_, Session> {
+    // A panic while holding the lock leaves the data as it was; keep going with it.
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn with_project<T>(
+    state: &Shared,
+    f: impl FnOnce(&mut Project) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut session = lock(state);
+    let project = session.project.as_mut().ok_or("no project is open")?;
+    f(project)
+}
+
+/// Runs slow work off the window's thread.
+async fn background<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("the work stopped unexpectedly: {e}"))?
+}
+
+/// What the window shows about the open project.
+#[derive(Serialize)]
+struct Info {
+    settings: Settings,
+    path: Option<String>,
+    unsaved: bool,
+    tiles: Vec<[i32; 2]>,
+    undo: Option<String>,
+    redo: Option<String>,
+}
+
+fn info_of(p: &Project) -> Info {
+    Info {
+        settings: p.settings.clone(),
+        path: p.path().map(|p| p.display().to_string()),
+        unsaved: p.has_unsaved_changes(),
+        tiles: p.tile_keys().into_iter().map(|(x, z)| [x, z]).collect(),
+        undo: p.undo_name().map(str::to_string),
+        redo: p.redo_name().map(str::to_string),
+    }
+}
+
+#[tauri::command]
+fn info(state: State<'_, Shared>) -> Option<Info> {
+    lock(&state).project.as_ref().map(info_of)
+}
+
+#[derive(Serialize)]
+struct HeightmapInfo {
+    width: usize,
+    height: usize,
+    bit_depth: u8,
+    min: f32,
+    max: f32,
+    max_value: f32,
+    distinct: usize,
+}
+
+#[tauri::command]
+async fn heightmap_info(path: String) -> Result<HeightmapInfo, String> {
+    background(move || {
+        let map = Heightmap::load_png(&PathBuf::from(path)).map_err(|e| e.to_string())?;
+        let (min, max) = map.range();
+        Ok(HeightmapInfo {
+            width: map.width,
+            height: map.height,
+            bit_depth: map.bit_depth,
+            min,
+            max,
+            max_value: map.max_value,
+            distinct: map.distinct_values(),
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct ImportOptions {
+    path: String,
+    name: String,
+    min_y: i32,
+    max_y: i32,
+    keep_range: bool,
+    sea_level: i32,
+    snow_line: Option<i32>,
+    /// Resize factor; 1 keeps the image size.
+    scale: f64,
+    blur: usize,
+}
+
+#[tauri::command]
+async fn new_from_heightmap(
+    state: State<'_, Shared>,
+    options: ImportOptions,
+) -> Result<Info, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let mut map =
+            Heightmap::load_png(&PathBuf::from(&options.path)).map_err(|e| e.to_string())?;
+        if !(options.scale > 0.0 && options.scale <= 16.0) {
+            return Err("the scale must be above 0 and at most 16".into());
+        }
+        if (options.scale - 1.0).abs() > 1e-9 {
+            let w = ((map.width as f64 * options.scale).round() as usize).max(1);
+            let h = ((map.height as f64 * options.scale).round() as usize).max(1);
+            if w * h > 16384 * 16384 {
+                return Err("the world would be larger than 16384 x 16384 blocks".into());
+            }
+            map = map.resized(w, h);
+        }
+        let map = map.blurred(options.blur.min(32));
+        let settings = terrain::Settings {
+            name: options.name,
+            min_y: options.min_y,
+            max_y: options.max_y,
+            keep_range: options.keep_range,
+            sea_level: options.sea_level,
+            snow_line: options.snow_line,
+            game_mode: bedrock::GameMode::Creative,
+        };
+        let project = Project::from_heightmap(&map, &settings).map_err(|e| e.to_string())?;
+        let info = info_of(&project);
+        lock(&state).project = Some(project);
+        Ok(info)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn new_flat(
+    state: State<'_, Shared>,
+    name: String,
+    width: usize,
+    height: usize,
+    ground: f32,
+    sea_level: i32,
+) -> Result<Info, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let settings = Settings {
+            name,
+            sea_level,
+            ..Settings::default()
+        };
+        let project = Project::flat(settings, width, height, ground).map_err(|e| e.to_string())?;
+        let info = info_of(&project);
+        lock(&state).project = Some(project);
+        Ok(info)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_project(state: State<'_, Shared>, path: String) -> Result<Info, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let project = Project::open(&PathBuf::from(path)).map_err(|e| e.to_string())?;
+        let info = info_of(&project);
+        lock(&state).project = Some(project);
+        Ok(info)
+    })
+    .await
+}
+
+/// Saves to `path`, or where the project was last saved when `path` is `None`.
+#[tauri::command]
+async fn save_project(state: State<'_, Shared>, path: Option<String>) -> Result<Info, String> {
+    let state = state.inner().clone();
+    background(move || {
+        with_project(&state, |p| {
+            let target = match path {
+                Some(path) => PathBuf::from(path),
+                None => p
+                    .path()
+                    .map(PathBuf::from)
+                    .ok_or("choose where to save the project")?,
+            };
+            p.save(&target).map_err(|e| e.to_string())?;
+            Ok(info_of(p))
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+fn set_settings(state: State<'_, Shared>, settings: Settings) -> Result<Info, String> {
+    with_project(&state, |p| {
+        if p.settings != settings {
+            p.settings = settings;
+            p.mark_unsaved();
+        }
+        Ok(info_of(p))
+    })
+}
+
+/// A tile's picture as raw RGBA bytes; empty when there is no tile there.
+#[tauri::command]
+fn tile_image(state: State<'_, Shared>, x: i32, z: i32, lod: u32) -> Result<Response, String> {
+    with_project(&state, |p| {
+        let image = p.tile_image((x, z), lod).map_err(|e| e.to_string())?;
+        Ok(Response::new(image.unwrap_or_default()))
+    })
+}
+
+#[tauri::command]
+fn height_at(state: State<'_, Shared>, x: i32, z: i32) -> Result<Option<f32>, String> {
+    with_project(&state, |p| p.height(x, z).map_err(|e| e.to_string()))
+}
+
+#[tauri::command]
+fn begin_stroke(state: State<'_, Shared>, name: String) -> Result<(), String> {
+    with_project(&state, |p| {
+        p.begin_edit(&name);
+        Ok(())
+    })
+}
+
+#[derive(Deserialize)]
+struct DabRequest {
+    tool: String,
+    x: f32,
+    z: f32,
+    radius: f32,
+    strength: f32,
+    target: f32,
+    seed: u32,
+}
+
+/// Applies dabs and returns the tiles that changed.
+#[tauri::command]
+fn dabs(state: State<'_, Shared>, dabs: Vec<DabRequest>) -> Result<Vec<[i32; 2]>, String> {
+    with_project(&state, |p| {
+        let mut changed = std::collections::BTreeSet::new();
+        for d in dabs {
+            let tool = match d.tool.as_str() {
+                "raise" => Tool::Raise,
+                "lower" => Tool::Lower,
+                "smooth" => Tool::Smooth,
+                "flatten" => Tool::Flatten,
+                "noise" => Tool::Noise,
+                other => return Err(format!("unknown brush {other}")),
+            };
+            let dab = Dab {
+                tool,
+                x: d.x,
+                z: d.z,
+                radius: d.radius.clamp(0.5, 256.0),
+                strength: d.strength,
+                target: d.target,
+                seed: d.seed,
+            };
+            changed.extend(p.apply_dab(&dab).map_err(|e| e.to_string())?);
+        }
+        Ok(changed.into_iter().map(|(x, z)| [x, z]).collect())
+    })
+}
+
+#[tauri::command]
+fn end_stroke(state: State<'_, Shared>) -> Result<Info, String> {
+    with_project(&state, |p| {
+        p.end_edit();
+        Ok(info_of(p))
+    })
+}
+
+#[tauri::command]
+fn undo(state: State<'_, Shared>) -> Result<Info, String> {
+    with_project(&state, |p| {
+        p.undo().map_err(|e| e.to_string())?;
+        Ok(info_of(p))
+    })
+}
+
+#[tauri::command]
+fn redo(state: State<'_, Shared>) -> Result<Info, String> {
+    with_project(&state, |p| {
+        p.redo().map_err(|e| e.to_string())?;
+        Ok(info_of(p))
+    })
+}
+
+#[derive(Serialize)]
+struct ExportReport {
+    chunks: usize,
+    water: usize,
+    beach: usize,
+    grass: usize,
+    cliff: usize,
+    snow: usize,
+    spawn: [i32; 3],
+    seconds: f32,
+}
+
+/// Exports the world as a `.mcworld` file, or as a folder when `folder` is true.
+#[tauri::command]
+async fn export_world(
+    state: State<'_, Shared>,
+    path: String,
+    folder: bool,
+) -> Result<ExportReport, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let start = std::time::Instant::now();
+        let (world, report) = with_project(&state, |p| p.to_world().map_err(|e| e.to_string()))?;
+        let path = PathBuf::from(path);
+        // The save dialog has already asked whether to replace an existing file.
+        if !folder && path.is_file() {
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+        if folder {
+            world.save_folder(&path)
+        } else {
+            world.save_mcworld(&path)
+        }
+        .map_err(|e| e.to_string())?;
+        let (x, y, z) = report.spawn;
+        Ok(ExportReport {
+            chunks: world.chunk_count(),
+            water: report.percent(report.water),
+            beach: report.percent(report.beach),
+            grass: report.percent(report.grass),
+            cliff: report.percent(report.cliff),
+            snow: report.percent(report.snow),
+            spawn: [x, y, z],
+            seconds: start.elapsed().as_secs_f32(),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+fn game_modes() -> Vec<Mode> {
+    vec![Mode::Creative, Mode::Survival, Mode::Adventure]
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // A project named on the command line opens at start.
+    let mut session = Session::default();
+    if let Some(path) = std::env::args_os().skip(1).map(PathBuf::from).find(|p| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("bpaint"))
+    }) {
+        match Project::open(&path) {
+            Ok(project) => session.project = Some(project),
+            Err(e) => eprintln!("couldn't open {}: {e}", path.display()),
+        }
+    }
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Arc::new(Mutex::new(session)))
+        .invoke_handler(tauri::generate_handler![
+            info,
+            heightmap_info,
+            new_from_heightmap,
+            new_flat,
+            open_project,
+            save_project,
+            set_settings,
+            tile_image,
+            height_at,
+            begin_stroke,
+            dabs,
+            end_stroke,
+            undo,
+            redo,
+            export_world,
+            game_modes,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Bedrock Painter");
+}

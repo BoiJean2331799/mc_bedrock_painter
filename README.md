@@ -4,11 +4,66 @@ A terrain painter for **Minecraft Bedrock Edition**, like WorldPainter but writi
 worlds directly. Bedrock add-ons can't change the shape of terrain, so the way to get a
 hand-shaped world on Bedrock is to build the world file itself.
 
-**Status:** phase 3 of the plan. A Rust library writes Bedrock worlds, the `bpaint`
-command-line tool turns heightmap images into terrain, and projects (the painting app's own
-file, with undo and redo) are in place. The painting app window comes next.
+**Status:** phase 4 of the plan. The **Bedrock Painter** app opens a window with a map you can
+paint on: raise, lower, smooth, flatten and add noise, with undo and redo, then export a
+Bedrock world. Under it, a Rust library writes Bedrock worlds and the `bpaint`
+command-line tool turns heightmap images into terrain.
 
-## Try it
+## The app
+
+### Download
+
+Every push builds the app for Windows, Mac and Linux. On GitHub, open **Actions**, pick the
+newest green **CI** run, and download from **Artifacts** at the bottom:
+
+- **bedrock-painter-windows**: the installer (`Bedrock Painter_…_x64-setup.exe`)
+- **bedrock-painter-macos**: a `.dmg` that runs on Intel and Apple Silicon Macs
+- **bedrock-painter-linux**: a `.deb` and an `.AppImage`
+
+Each artifact also holds the `bpaint` command-line tool. The builds aren't signed yet, so the
+first time: on a Mac, open the app, then go to System Settings > Privacy & Security and choose
+**Open Anyway**; on Windows, choose **More info** > **Run anyway**.
+
+### Use
+
+1. **New** makes a project from a heightmap picture (the same options as `bpaint import`) or
+   a flat world.
+2. Paint with the left mouse button. Hold it still to keep working.
+   - **Raise** and **Lower** add or remove ground; **Smooth** evens out bumps;
+     **Flatten** levels to the height where the stroke started; **Noise** adds rough bumps.
+   - **Size** is the brush radius in blocks; **Strength** is how much each dab changes.
+3. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
+4. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
+   folder for a server, with the world name, game mode, sea level and snow line.
+
+| Keys | |
+| --- | --- |
+| Ctrl/Cmd + Z, Ctrl/Cmd + Shift + Z (or Y) | Undo, redo |
+| Ctrl/Cmd + S, Ctrl/Cmd + Shift + S | Save, save as |
+| Ctrl/Cmd + N, O, E | New, open, export |
+| 1 to 5 | Raise, lower, smooth, flatten, noise |
+| [ and ] | Smaller or bigger brush |
+| F, + and − | Show the whole map, zoom in, zoom out |
+
+The map is coloured by height (sand, grass, rock, snow; blue under the sea) and shaded as if
+lit from the north-west. Starting the app with a `.bpaint` file's path, such as
+`bedrock-painter island.bpaint`, opens that project.
+
+### Build it yourself
+
+You need Rust and Node.js 22. On Linux, also the WebKitGTK libraries
+(`libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev`).
+
+```
+cd app
+npm install
+npx tauri dev      # run with live reload
+npx tauri build    # make an installer
+```
+
+## The command-line tool
+
+### Try it
 
 You need Rust (https://rustup.rs).
 
@@ -24,7 +79,7 @@ painted area the world is empty (void).
 
 Options: `--chunks N` (1 to 64), `--name NAME`, `--survival` (default is creative).
 
-## Import a heightmap
+### Import a heightmap
 
 A heightmap is a grey image where brighter means higher. Each pixel becomes one column of
 the world, and the middle of the image lands on x = 0, z = 0.
@@ -67,8 +122,8 @@ plains biome, whichever covers most of it. A 1024 x 1024 island builds and saves
 ## Projects
 
 A project is the map you work on, saved as one `.bpaint` file, separate from the world it
-exports to. The app will open and save these; for now `bpaint` can make one from a heightmap
-and export it.
+exports to. The app opens and saves these, and `bpaint` can make one from a heightmap and
+export it.
 
 ```
 cargo run --release -p bpaint -- project new island.bpaint --from island.png --name "Painter Island"
@@ -111,6 +166,7 @@ crates/bedrock   library: NBT, subchunks, LevelDB, level.dat, World
 crates/terrain   heightmaps, surface rules, parallel generation, test island
 crates/project   projects: tiles, undo and redo, project file, export
 crates/cli       bpaint command-line tool
+app/             the Bedrock Painter app: Tauri 2 (app/src-tauri) and a TypeScript front end (app/src)
 ```
 
 The library writes:
@@ -122,7 +178,7 @@ The library writes:
 
 ## Tests
 
-`cargo test` runs unit tests plus a check that reads our output with
+`cargo test --workspace` runs unit tests plus a check that reads our output with
 [bedrock-world](https://crates.io/crates/bedrock-world), an independent Bedrock reader with
 its own LevelDB code. It confirms blocks, heights and level.dat come back as written, both
 for a hand-built world and for an imported island with water.

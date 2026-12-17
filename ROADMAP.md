@@ -28,10 +28,10 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 17. [x] Versioned project file
 
 ## Phase 4: The app window
-18. [ ] Tauri 2 app, Vite + TypeScript front end
-19. [ ] 2D map canvas with pan and zoom
-20. [ ] Brushes: raise, lower, smooth, flatten, noise
-21. [ ] Export dialog
+18. [x] Tauri 2 app, Vite + TypeScript front end
+19. [x] 2D map canvas with pan and zoom
+20. [x] Brushes: raise, lower, smooth, flatten, noise
+21. [x] Export dialog
 
 ## Phase 5: 3D preview
 22. [ ] three.js height mesh that updates while painting
@@ -58,4 +58,4 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 ## Phase 10: Big maps and polish
 34. [ ] Re-export only changed chunks
 35. [ ] Cave and overhang volume layers
-36. [ ] Installers for Windows and Mac
+36. [ ] Signed installers for Windows and Mac (unsigned builds come from CI since phase 4)

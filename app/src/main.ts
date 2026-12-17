@@ -1,0 +1,633 @@
+// The window: toolbar, brush panel, map, status bar and the New and Export dialogs.
+import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api, errorText, type Dab, type Info, type Mode, type Tool } from "./api";
+import { MapView, clamp } from "./map";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const map = new MapView($<HTMLCanvasElement>("map"));
+let info: Info | null = null;
+let busy = false;
+
+// ---- Brush settings ----
+
+const TOOL_NAMES: Record<Tool, string> = {
+  raise: "Raise",
+  lower: "Lower",
+  smooth: "Smooth",
+  flatten: "Flatten",
+  noise: "Noise",
+};
+const TOOL_HINTS: Record<Tool, string> = {
+  raise: "Builds the ground up. Hold the button to keep raising.",
+  lower: "Digs the ground down. Below the sea level it fills with water.",
+  smooth: "Evens out bumps and sharp edges.",
+  flatten: "Levels the ground to the height where you started the stroke.",
+  noise: "Adds rough, natural-looking bumps.",
+};
+let tool: Tool = "raise";
+const radiusInput = $<HTMLInputElement>("radius");
+const strengthInput = $<HTMLInputElement>("strength");
+
+function setTool(t: Tool) {
+  tool = t;
+  document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tool === t);
+  });
+  $("tool-hint").textContent = TOOL_HINTS[t];
+}
+document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((b) => {
+  b.addEventListener("click", () => setTool(b.dataset.tool as Tool));
+});
+setTool("raise");
+
+function radius() {
+  return Number(radiusInput.value);
+}
+function setRadius(r: number) {
+  radiusInput.value = String(clamp(Math.round(r), 1, 200));
+  $("radius-out").textContent = radiusInput.value;
+  updateCursor();
+}
+radiusInput.addEventListener("input", () => setRadius(radius()));
+strengthInput.addEventListener("input", () => {
+  $("strength-out").textContent = strengthInput.value;
+});
+
+/** The dab strength the Rust side expects for the current tool. */
+function dabStrength(): number {
+  const s = Number(strengthInput.value) / 100;
+  switch (tool) {
+    case "raise":
+    case "lower":
+      return s * 4; // blocks in the middle of each dab
+    case "noise":
+      return s * 1.5;
+    default:
+      return s * 0.5; // share of the way to the target
+  }
+}
+
+// ---- Status and buttons ----
+
+let messageTimer = 0;
+function say(text: string) {
+  $("st-msg").textContent = text;
+  clearTimeout(messageTimer);
+  messageTimer = window.setTimeout(() => ($("st-msg").textContent = ""), 6000);
+}
+
+function update(next: Info | null) {
+  info = next;
+  const open = info !== null;
+  $("empty").hidden = open;
+  for (const id of ["btn-save", "btn-save-as", "btn-export", "btn-fit"]) {
+    $<HTMLButtonElement>(id).disabled = !open || busy;
+  }
+  for (const id of ["btn-new", "btn-open"]) $<HTMLButtonElement>(id).disabled = busy;
+  const undo = $<HTMLButtonElement>("btn-undo");
+  const redo = $<HTMLButtonElement>("btn-redo");
+  undo.disabled = busy || !info?.undo;
+  redo.disabled = busy || !info?.redo;
+  undo.title = info?.undo ? `Undo ${info.undo} (Ctrl+Z)` : "Nothing to undo";
+  redo.title = info?.redo ? `Redo ${info.redo} (Ctrl+Shift+Z)` : "Nothing to redo";
+  const name = info?.settings.name ?? "";
+  const file = info?.path ? info.path.split(/[\\/]/).pop() : "not saved yet";
+  $("project-title").textContent = info ? `${name} — ${file}` : "No project open";
+  $("st-saved").textContent = info ? (info.unsaved ? "● Unsaved changes" : "Saved") : "";
+  document.title = info ? `${info.unsaved ? "• " : ""}${name} – Bedrock Painter` : "Bedrock Painter";
+}
+
+async function withBusy<T>(text: string, work: () => Promise<T>): Promise<T | undefined> {
+  if (busy) return undefined;
+  busy = true;
+  $("busy-text").textContent = text;
+  $("busy").hidden = false;
+  update(info);
+  try {
+    return await work();
+  } catch (e) {
+    await message(errorText(e), { title: "Bedrock Painter", kind: "error" });
+    return undefined;
+  } finally {
+    busy = false;
+    $("busy").hidden = true;
+    update(info);
+  }
+}
+
+/** Asks before throwing away unsaved changes. True means go ahead. */
+async function okToDiscard(): Promise<boolean> {
+  if (!info?.unsaved) return true;
+  return ask("Your project has unsaved changes. Continue without saving them?", {
+    title: "Unsaved changes",
+    kind: "warning",
+    okLabel: "Don't save",
+    cancelLabel: "Cancel",
+  });
+}
+
+function loaded(next: Info) {
+  update(next);
+  map.setTiles(next.tiles);
+  map.fit();
+}
+
+// ---- New project ----
+
+const newDialog = $<HTMLDialogElement>("new-dialog");
+const newForm = $<HTMLFormElement>("new-form");
+let heightmapPath: string | null = null;
+
+function newKind(): "heightmap" | "flat" {
+  return (newForm.elements.namedItem("kind") as RadioNodeList).value as "heightmap" | "flat";
+}
+newForm.querySelectorAll<HTMLInputElement>("input[name=kind]").forEach((r) =>
+  r.addEventListener("change", () => {
+    $("hm-fields").hidden = newKind() !== "heightmap";
+    $("flat-fields").hidden = newKind() !== "flat";
+  }),
+);
+
+$("hm-choose").addEventListener("click", async () => {
+  const path = await open({
+    title: "Choose a heightmap",
+    filters: [{ name: "PNG picture", extensions: ["png"] }],
+  });
+  if (typeof path !== "string") return;
+  try {
+    const hm = await api.heightmapInfo(path);
+    heightmapPath = path;
+    const file = path.split(/[\\/]/).pop();
+    $("hm-info").textContent = `${file}: ${hm.width} × ${hm.height}, ${hm.bit_depth}-bit, ${hm.distinct} heights`;
+    const nameInput = newForm.elements.namedItem("name") as HTMLInputElement;
+    if (!nameInput.dataset.edited && file) nameInput.value = file.replace(/\.png$/i, "");
+    $("new-error").textContent = "";
+  } catch (e) {
+    heightmapPath = null;
+    $("hm-info").textContent = "No picture chosen.";
+    $("new-error").textContent = errorText(e);
+  }
+});
+(newForm.elements.namedItem("name") as HTMLInputElement).addEventListener("input", (e) => {
+  (e.target as HTMLInputElement).dataset.edited = "1";
+});
+
+async function newProject() {
+  if (busy || !(await okToDiscard())) return;
+  $("new-error").textContent = "";
+  newDialog.showModal();
+}
+
+const num = (form: HTMLFormElement, name: string) =>
+  Number((form.elements.namedItem(name) as HTMLInputElement).value);
+const optionalNum = (form: HTMLFormElement, name: string) => {
+  const v = (form.elements.namedItem(name) as HTMLInputElement).value.trim();
+  return v === "" ? null : Number(v);
+};
+const text = (form: HTMLFormElement, name: string) =>
+  (form.elements.namedItem(name) as HTMLInputElement).value.trim();
+
+newForm.addEventListener("submit", async (e) => {
+  const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+  if (submitter?.value !== "ok") return;
+  e.preventDefault();
+  const name = text(newForm, "name") || "My world";
+  if (newKind() === "heightmap") {
+    if (!heightmapPath) {
+      $("new-error").textContent = "Choose a heightmap picture first.";
+      return;
+    }
+    const options = {
+      path: heightmapPath,
+      name,
+      min_y: num(newForm, "min_y"),
+      max_y: num(newForm, "max_y"),
+      keep_range: (newForm.elements.namedItem("keep_range") as HTMLInputElement).checked,
+      sea_level: num(newForm, "hm_sea"),
+      snow_line: optionalNum(newForm, "snow"),
+      scale: num(newForm, "scale"),
+      blur: num(newForm, "blur"),
+    };
+    if (options.max_y <= options.min_y) {
+      $("new-error").textContent = "The highest y must be above the lowest y.";
+      return;
+    }
+    newDialog.close();
+    const next = await withBusy("Building the project…", () => api.newFromHeightmap(options));
+    if (next) loaded(next);
+  } else {
+    const width = num(newForm, "width");
+    const length = num(newForm, "length");
+    if (!(width >= 16 && length >= 16 && width <= 16384 && length <= 16384)) {
+      $("new-error").textContent = "Width and length must be between 16 and 16384 blocks.";
+      return;
+    }
+    newDialog.close();
+    const next = await withBusy("Building the project…", () =>
+      api.newFlat(name, width, length, num(newForm, "ground"), num(newForm, "flat_sea")),
+    );
+    if (next) loaded(next);
+  }
+});
+
+// ---- Open, save ----
+
+const PROJECT_FILTER = [{ name: "Bedrock Painter project", extensions: ["bpaint"] }];
+
+async function openProject() {
+  if (busy || !(await okToDiscard())) return;
+  const path = await open({ title: "Open a project", filters: PROJECT_FILTER });
+  if (typeof path !== "string") return;
+  const next = await withBusy("Opening…", () => api.openProject(path));
+  if (next) loaded(next);
+}
+
+/** Saves; asks where when the project has never been saved or `choose` is set. */
+async function saveProject(choose: boolean): Promise<boolean> {
+  if (!info || busy) return false;
+  let path: string | null = null;
+  if (choose || !info.path) {
+    path = await save({
+      title: "Save the project",
+      defaultPath: `${info.settings.name || "world"}.bpaint`,
+      filters: PROJECT_FILTER,
+    });
+    if (!path) return false;
+    if (!/\.bpaint$/i.test(path)) path += ".bpaint";
+  }
+  const next = await withBusy("Saving…", () => api.saveProject(path));
+  if (!next) return false;
+  update(next);
+  return true;
+}
+
+// ---- Export ----
+
+const exportDialog = $<HTMLDialogElement>("export-dialog");
+const exportForm = $<HTMLFormElement>("export-form");
+
+function exportWorld() {
+  if (!info || busy) return;
+  const s = info.settings;
+  (exportForm.elements.namedItem("name") as HTMLInputElement).value = s.name;
+  (exportForm.elements.namedItem("mode") as HTMLSelectElement).value = s.game_mode;
+  (exportForm.elements.namedItem("sea") as HTMLInputElement).value = String(s.sea_level);
+  (exportForm.elements.namedItem("snow") as HTMLInputElement).value =
+    s.snow_line === null ? "" : String(s.snow_line);
+  $("export-error").textContent = "";
+  exportDialog.showModal();
+}
+
+exportForm.addEventListener("submit", async (e) => {
+  const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+  if (submitter?.value !== "ok" || !info) return;
+  e.preventDefault();
+  const folder = (exportForm.elements.namedItem("format") as HTMLSelectElement).value === "folder";
+  const settings = {
+    name: text(exportForm, "name") || "My world",
+    game_mode: (exportForm.elements.namedItem("mode") as HTMLSelectElement).value as Mode,
+    sea_level: num(exportForm, "sea"),
+    snow_line: optionalNum(exportForm, "snow"),
+  };
+  try {
+    update(await api.setSettings(settings));
+  } catch (err) {
+    $("export-error").textContent = errorText(err);
+    return;
+  }
+  const safeName = settings.name.replace(/[\\/:*?"<>|]/g, "_");
+  let path = await save({
+    title: folder ? "Name the world folder" : "Save the world",
+    defaultPath: folder ? safeName : `${safeName}.mcworld`,
+    filters: folder ? [] : [{ name: "Minecraft world", extensions: ["mcworld"] }],
+  });
+  if (!path) return;
+  if (!folder && !/\.mcworld$/i.test(path)) path += ".mcworld";
+  exportDialog.close();
+  // The settings changed above; redraw in case the sea level or snow line moved.
+  map.invalidateAll();
+  const target = path;
+  const report = await withBusy("Building the world…", () => api.exportWorld(target, folder));
+  if (!report) return;
+  const [x, y, z] = report.spawn;
+  await message(
+    `Saved ${report.chunks.toLocaleString()} chunks in ${report.seconds.toFixed(1)} s.\n\n` +
+      `Water ${report.water}%, beach ${report.beach}%, grass ${report.grass}%, ` +
+      `cliffs ${report.cliff}%, snow ${report.snow}%.\nYou'll start at ${x} ${y} ${z}.`,
+    { title: "World exported", kind: "info" },
+  );
+});
+
+// ---- Undo, redo ----
+
+async function undo() {
+  if (!info?.undo || busy || painting) return;
+  try {
+    update(await api.undo());
+    map.invalidateAll();
+  } catch (e) {
+    say(errorText(e));
+  }
+}
+async function redo() {
+  if (!info?.redo || busy || painting) return;
+  try {
+    update(await api.redo());
+    map.invalidateAll();
+  } catch (e) {
+    say(errorText(e));
+  }
+}
+
+// ---- Map: pan, zoom, paint ----
+
+const canvas = map.canvas;
+let spaceHeld = false;
+let panning: { x: number; y: number } | null = null;
+let painting = false;
+let last: { x: number; z: number } | null = null;
+let lastDabTime = 0;
+let holdTimer = 0;
+let strokeTarget = 0;
+let strokeSeed = 0;
+let pending: Omit<Dab, "target">[] = [];
+let pumping = false;
+/** Calls to the Rust side for a stroke run one after another, in order. */
+let chain: Promise<unknown> = Promise.resolve();
+let pointer: { x: number; y: number } | null = null;
+
+function updateCursor() {
+  if (!pointer || !info || panning || spaceHeld) {
+    map.cursor = null;
+  } else {
+    const w = map.toWorld(pointer.x, pointer.y);
+    map.cursor = { x: w.x, z: w.z, radius: radius() };
+  }
+  map.redraw();
+}
+
+function queue(step: () => Promise<unknown>) {
+  chain = chain.then(step).catch((e) => say(errorText(e)));
+}
+
+function pump() {
+  if (pumping) return;
+  pumping = true;
+  queue(async () => {
+    try {
+      while (pending.length) {
+        const batch = pending.splice(0).map((d) => ({ ...d, target: strokeTarget }));
+        map.invalidate(await api.dabs(batch));
+      }
+    } finally {
+      pumping = false;
+    }
+  });
+}
+
+function addDab(x: number, z: number) {
+  pending.push({ tool, x, z, radius: radius(), strength: dabStrength(), seed: strokeSeed });
+  lastDabTime = performance.now();
+  pump();
+}
+
+function strokeTo(x: number, z: number) {
+  if (!last) return;
+  const spacing = Math.max(radius() / 4, 0.5);
+  const dx = x - last.x;
+  const dz = z - last.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < spacing) return;
+  const steps = Math.floor(dist / spacing);
+  for (let i = 1; i <= steps; i++) {
+    addDab(last.x + (dx * i) / steps, last.z + (dz * i) / steps);
+  }
+  last = { x, z };
+}
+
+function startStroke(x: number, z: number) {
+  painting = true;
+  last = { x, z };
+  strokeSeed = Math.floor(Math.random() * 2 ** 31);
+  const name = TOOL_NAMES[tool];
+  const flatten = tool === "flatten";
+  const sea = info?.settings.sea_level ?? 62;
+  queue(() => api.beginStroke(name));
+  if (flatten) {
+    queue(async () => {
+      strokeTarget = (await api.heightAt(Math.floor(x), Math.floor(z))) ?? sea;
+    });
+  }
+  addDab(x, z);
+  // Keep working while the button is held still.
+  holdTimer = window.setInterval(() => {
+    if (painting && last && performance.now() - lastDabTime > 60) addDab(last.x, last.z);
+  }, 60);
+}
+
+function endStroke() {
+  if (!painting) return;
+  painting = false;
+  last = null;
+  clearInterval(holdTimer);
+  queue(async () => update(await api.endStroke()));
+}
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+canvas.addEventListener("pointerdown", (e) => {
+  if (!info || busy) return;
+  canvas.setPointerCapture(e.pointerId);
+  if (e.button === 1 || e.button === 2 || (e.button === 0 && spaceHeld)) {
+    panning = { x: e.clientX, y: e.clientY };
+    canvas.style.cursor = "grabbing";
+    updateCursor();
+    return;
+  }
+  if (e.button === 0 && !painting) {
+    const w = map.toWorld(e.offsetX, e.offsetY);
+    startStroke(w.x, w.z);
+  }
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  pointer = { x: e.offsetX, y: e.offsetY };
+  if (panning) {
+    map.panBy(e.clientX - panning.x, e.clientY - panning.y);
+    panning = { x: e.clientX, y: e.clientY };
+    return;
+  }
+  const w = map.toWorld(e.offsetX, e.offsetY);
+  if (painting) strokeTo(w.x, w.z);
+  updateCursor();
+  showPosition(w.x, w.z);
+});
+
+function pointerUp(e: PointerEvent) {
+  if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+  if (panning) {
+    panning = null;
+    canvas.style.cursor = spaceHeld ? "grab" : "";
+    updateCursor();
+  }
+  if (painting && e.button === 0) endStroke();
+}
+canvas.addEventListener("pointerup", pointerUp);
+canvas.addEventListener("pointercancel", (e) => {
+  pointerUp(e);
+  endStroke();
+});
+canvas.addEventListener("pointerleave", () => {
+  if (!painting && !panning) {
+    pointer = null;
+    updateCursor();
+  }
+});
+
+canvas.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    if (!info) return;
+    // Trackpad pinch arrives as ctrl + wheel; mouse wheels send larger steps.
+    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    map.zoomAt(e.offsetX, e.offsetY, Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.0015)));
+    updateCursor();
+    showZoom();
+  },
+  { passive: false },
+);
+
+// The height under the mouse, asked for at most once at a time.
+let heightAsk: { x: number; z: number } | null = null;
+let heightBusy = false;
+function showPosition(x: number, z: number) {
+  const bx = Math.floor(x);
+  const bz = Math.floor(z);
+  $("st-pos").textContent = `x ${bx}, z ${bz}`;
+  heightAsk = { x: bx, z: bz };
+  if (heightBusy) return;
+  heightBusy = true;
+  const loop = async () => {
+    while (heightAsk) {
+      const at = heightAsk;
+      heightAsk = null;
+      try {
+        const h = await api.heightAt(at.x, at.z);
+        $("st-height").textContent = h === null ? "no ground" : `height ${Math.round(h)}`;
+      } catch {
+        $("st-height").textContent = "height –";
+      }
+    }
+    heightBusy = false;
+  };
+  void loop();
+}
+
+function showZoom() {
+  const pct = map.scale * 100;
+  $("st-zoom").textContent = `zoom ${pct >= 10 ? Math.round(pct) : pct.toFixed(1)}%`;
+}
+
+// ---- Keyboard ----
+
+window.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const target = e.target as HTMLElement;
+  if (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "range") return;
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (mod && k === "z") {
+    e.preventDefault();
+    void (e.shiftKey ? redo() : undo());
+  } else if (mod && k === "y") {
+    e.preventDefault();
+    void redo();
+  } else if (mod && k === "s") {
+    e.preventDefault();
+    void saveProject(e.shiftKey);
+  } else if (mod && k === "o") {
+    e.preventDefault();
+    void openProject();
+  } else if (mod && k === "n") {
+    e.preventDefault();
+    void newProject();
+  } else if (mod && k === "e") {
+    e.preventDefault();
+    exportWorld();
+  } else if (mod) {
+    return;
+  } else if (e.key === " " && !e.repeat) {
+    e.preventDefault();
+    spaceHeld = true;
+    canvas.style.cursor = "grab";
+    updateCursor();
+  } else if (e.key === "[") {
+    setRadius(radius() / 1.25);
+  } else if (e.key === "]") {
+    setRadius(Math.max(radius() + 1, radius() * 1.25));
+  } else if (k === "f") {
+    map.fit();
+    showZoom();
+  } else if (["1", "2", "3", "4", "5"].includes(e.key)) {
+    setTool((["raise", "lower", "smooth", "flatten", "noise"] as Tool[])[Number(e.key) - 1]);
+  } else if (e.key === "+" || e.key === "=") {
+    map.zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1.5);
+    showZoom();
+  } else if (e.key === "-") {
+    map.zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1 / 1.5);
+    showZoom();
+  }
+});
+window.addEventListener("keyup", (e) => {
+  if (e.key === " ") {
+    spaceHeld = false;
+    if (!panning) canvas.style.cursor = "";
+    updateCursor();
+  }
+});
+window.addEventListener("blur", () => {
+  spaceHeld = false;
+  endStroke();
+});
+
+// ---- Buttons ----
+
+$("btn-new").addEventListener("click", () => void newProject());
+$("btn-new-empty").addEventListener("click", () => void newProject());
+$("btn-open").addEventListener("click", () => void openProject());
+$("btn-open-empty").addEventListener("click", () => void openProject());
+$("btn-save").addEventListener("click", () => void saveProject(false));
+$("btn-save-as").addEventListener("click", () => void saveProject(true));
+$("btn-undo").addEventListener("click", () => void undo());
+$("btn-redo").addEventListener("click", () => void redo());
+$("btn-export").addEventListener("click", exportWorld);
+$("btn-fit").addEventListener("click", () => {
+  map.fit();
+  showZoom();
+});
+
+// ---- Closing the window ----
+
+void getCurrentWindow().onCloseRequested(async (e) => {
+  // Let a stroke finish so its changes count.
+  await chain;
+  if (!info?.unsaved) return;
+  const leave = await ask("Your project has unsaved changes. Quit without saving them?", {
+    title: "Unsaved changes",
+    kind: "warning",
+    okLabel: "Quit",
+    cancelLabel: "Cancel",
+  });
+  if (!leave) e.preventDefault();
+});
+
+// ---- Start ----
+
+void (async () => {
+  update(await api.info());
+  if (info) loaded(info);
+  showZoom();
+})();

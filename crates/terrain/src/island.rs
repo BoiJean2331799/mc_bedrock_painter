@@ -25,7 +25,7 @@ pub fn island(size: usize, seed: u32) -> Heightmap {
 }
 
 /// Six layers of value noise, each twice as fine and half as strong. About 0 to 1.
-fn fbm(x: f32, y: f32, seed: u32) -> f32 {
+pub fn fbm(x: f32, y: f32, seed: u32) -> f32 {
     let (mut sum, mut amp, mut freq, mut total) = (0.0, 0.5, 1.0, 0.0);
     for octave in 0..6 {
         sum += amp * value_noise(x * freq, y * freq, seed.wrapping_add(octave * 1013));

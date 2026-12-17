@@ -1,0 +1,20 @@
+[package]
+name = "bedrock-painter"
+version = "0.1.0"
+edition.workspace = true
+description = "Bedrock Painter: paint terrain and export Minecraft Bedrock worlds"
+
+[lib]
+name = "bedrock_painter_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+bedrock = { path = "../../crates/bedrock" }
+terrain = { path = "../../crates/terrain" }
+project = { path = "../../crates/project" }

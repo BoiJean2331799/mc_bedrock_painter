@@ -1,7 +1,7 @@
 [package]
 name = "bedrock"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 description = "Writes Minecraft Bedrock worlds: little-endian NBT, subchunks, LevelDB and .mcworld"
 
 [dependencies]

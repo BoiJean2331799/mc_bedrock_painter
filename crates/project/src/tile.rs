@@ -134,12 +134,9 @@ impl Tile {
             return Err("not a tile (wrong magic)".into());
         }
         let mut tile = Tile::void();
-        for (h, raw) in tile
-            .heights
-            .iter_mut()
-            .zip(take(&mut at, AREA * 4)?.chunks_exact(4))
-        {
-            *h = i32::from_le_bytes(raw.try_into().unwrap());
+        let (raw, _) = take(&mut at, AREA * 4)?.as_chunks::<4>();
+        for (h, raw) in tile.heights.iter_mut().zip(raw) {
+            *h = i32::from_le_bytes(*raw);
         }
         let count = u16::from_le_bytes(take(&mut at, 2)?.try_into().unwrap());
         for _ in 0..count {

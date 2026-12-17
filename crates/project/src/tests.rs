@@ -1,0 +1,303 @@
+use super::*;
+
+fn temp(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!(
+        "bpaint-project-{name}-{}.bpaint",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&p);
+    p
+}
+
+/// A gentle 8-bit hill whose heights land on whole blocks with `keep_range` 0 to 255.
+fn hill(width: usize, height: usize) -> Heightmap {
+    let mut values = Vec::new();
+    for z in 0..height {
+        for x in 0..width {
+            let d = ((x as f32 - width as f32 / 2.0).powi(2)
+                + (z as f32 - height as f32 / 2.0).powi(2))
+            .sqrt();
+            values.push((90.0 - d * 0.8).max(40.0).round());
+        }
+    }
+    Heightmap::from_values(width, height, 255.0, values)
+}
+
+fn whole_block_import() -> terrain::Settings {
+    terrain::Settings {
+        name: "Hill".into(),
+        min_y: 0,
+        max_y: 255,
+        keep_range: true,
+        ..terrain::Settings::default()
+    }
+}
+
+#[test]
+fn columns_land_in_the_right_tile() {
+    let mut p = Project::new(Settings::default());
+    p.set_height(-1, -1, Some(70.0)).unwrap();
+    p.set_height(128, 0, Some(64.5)).unwrap();
+    assert_eq!(p.tile_keys(), vec![(-1, -1), (1, 0)]);
+    assert_eq!(p.height(-1, -1).unwrap(), Some(70.0));
+    assert_eq!(p.height(128, 0).unwrap(), Some(64.5));
+    assert_eq!(p.height(129, 0).unwrap(), None, "same tile, still void");
+    assert_eq!(p.height(500, 500).unwrap(), None, "no tile");
+    // Clearing a column where there is no tile makes no tile.
+    p.set_height(1000, 1000, None).unwrap();
+    assert_eq!(p.tile_keys().len(), 2);
+}
+
+#[test]
+fn undo_and_redo_whole_steps() {
+    let mut p = Project::new(Settings::default());
+    p.begin_edit("Ground");
+    for x in 0..10 {
+        p.set_height(x, 0, Some(64.0)).unwrap();
+    }
+    p.end_edit();
+    p.begin_edit("Raise");
+    p.set_height(3, 0, Some(70.0)).unwrap();
+    p.set_height(200, 0, Some(80.0)).unwrap(); // a new tile in the same step
+    p.end_edit();
+    assert_eq!(p.undo_name(), Some("Raise"));
+
+    assert!(p.undo().unwrap());
+    assert_eq!(p.height(3, 0).unwrap(), Some(64.0));
+    assert_eq!(p.height(200, 0).unwrap(), None);
+    assert_eq!(p.tile_keys(), vec![(0, 0)], "the new tile went away");
+    assert_eq!(p.redo_name(), Some("Raise"));
+
+    assert!(p.redo().unwrap());
+    assert_eq!(p.height(3, 0).unwrap(), Some(70.0));
+    assert_eq!(p.height(200, 0).unwrap(), Some(80.0));
+
+    assert!(p.undo().unwrap());
+    assert!(p.undo().unwrap());
+    assert_eq!(p.height(0, 0).unwrap(), None);
+    assert!(!p.undo().unwrap(), "nothing left to undo");
+
+    // A new step after an undo clears the redo list.
+    assert!(p.redo().unwrap());
+    p.begin_edit("Other");
+    p.set_height(5, 5, Some(1.0)).unwrap();
+    p.end_edit();
+    assert_eq!(p.redo_name(), None);
+    assert!(!p.redo().unwrap());
+}
+
+#[test]
+fn a_step_that_changes_nothing_is_not_kept() {
+    let mut p = Project::new(Settings::default());
+    p.begin_edit("Nothing");
+    p.end_edit();
+    assert_eq!(p.undo_name(), None);
+}
+
+#[test]
+fn layers_are_painted_and_undone() {
+    let mut p = Project::new(Settings::default());
+    let forest = p.add_layer("Forest");
+    assert_eq!(p.add_layer("Forest"), forest, "same name, same layer");
+    let sand = p.add_layer("Sand");
+    assert_ne!(forest, sand);
+    assert!(p.set_layer(0, 0, 99, 10).is_err(), "unknown layer");
+    p.begin_edit("Paint");
+    p.set_layer(-5, 7, forest, 200).unwrap();
+    p.end_edit();
+    assert_eq!(p.layer(-5, 7, forest).unwrap(), 200);
+    assert_eq!(p.layer(-5, 7, sand).unwrap(), 0);
+    p.undo().unwrap();
+    assert_eq!(p.layer(-5, 7, forest).unwrap(), 0);
+}
+
+#[test]
+fn undo_history_stays_inside_its_budget() {
+    let mut p = Project::new(Settings::default());
+    // About two tile copies fit.
+    p.set_undo_budget(2 * (TILE * TILE * 4 + 16));
+    for i in 0..5 {
+        p.begin_edit(&format!("Step {i}"));
+        p.set_height(i * 128, 0, Some(64.0)).unwrap();
+        p.set_height(0, 0, Some(64.0 + i as f32)).unwrap();
+        p.end_edit();
+    }
+    let mut undone = 0;
+    while p.undo().unwrap() {
+        undone += 1;
+    }
+    assert!(
+        (1..5).contains(&undone),
+        "oldest steps were dropped: {undone}"
+    );
+}
+
+#[test]
+fn save_open_and_load_tiles_only_when_used() {
+    let path = temp("save");
+    let mut p = Project::new(Settings {
+        name: "Saved".into(),
+        sea_level: 50,
+        snow_line: Some(100),
+        game_mode: Mode::Survival,
+    });
+    let forest = p.add_layer("Forest");
+    p.set_height(-300, 10, Some(66.25)).unwrap();
+    p.set_height(5, 5, Some(70.0)).unwrap();
+    p.set_layer(5, 5, forest, 128).unwrap();
+    assert!(p.has_unsaved_changes());
+    p.save(&path).unwrap();
+    assert!(!p.has_unsaved_changes());
+
+    let mut back = Project::open(&path).unwrap();
+    assert_eq!(back.settings, p.settings);
+    assert_eq!(back.layers(), p.layers());
+    assert_eq!(back.tile_keys(), vec![(-3, 0), (0, 0)]);
+    assert_eq!(back.loaded_tile_count(), 0, "nothing read yet");
+    assert_eq!(back.height(5, 5).unwrap(), Some(70.0));
+    assert_eq!(back.loaded_tile_count(), 1);
+    assert_eq!(back.layer(5, 5, forest).unwrap(), 128);
+
+    // Change one tile, save over the file: the unread tile is carried over as it was.
+    back.set_height(6, 5, Some(71.0)).unwrap();
+    back.save(&path).unwrap();
+    let mut again = Project::open(&path).unwrap();
+    assert_eq!(again.height(-300, 10).unwrap(), Some(66.25));
+    assert_eq!(again.height(6, 5).unwrap(), Some(71.0));
+
+    // Saved tiles can leave memory and come back.
+    again.unload_saved_tiles();
+    assert_eq!(again.loaded_tile_count(), 0);
+    assert_eq!(again.height(5, 5).unwrap(), Some(70.0));
+    assert!(!path.with_extension("bpaint-saving").exists());
+    fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn empty_tiles_are_not_saved() {
+    let path = temp("empty");
+    let mut p = Project::new(Settings::default());
+    p.set_height(0, 0, Some(64.0)).unwrap();
+    p.set_height(300, 0, Some(64.0)).unwrap();
+    p.set_height(300, 0, None).unwrap();
+    p.save(&path).unwrap();
+    assert_eq!(Project::open(&path).unwrap().tile_keys(), vec![(0, 0)]);
+    fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn wrong_or_newer_files_are_refused() {
+    let path = temp("bad");
+    fs::write(&path, b"not a zip").unwrap();
+    let err = Project::open(&path).err().unwrap().to_string();
+    assert!(err.contains("not a Bedrock Painter project"), "{err}");
+
+    let write_header = |json: &str| {
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file("project.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(json.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    };
+    let settings = r#""settings":{"name":"x","sea_level":62}"#;
+    write_header(&format!(
+        r#"{{"format":"{FORMAT}","version":{},{settings},"tiles":[]}}"#,
+        VERSION + 1
+    ));
+    let err = Project::open(&path).err().unwrap().to_string();
+    assert!(err.contains("newer version"), "{err}");
+
+    write_header(&format!(
+        r#"{{"format":"{FORMAT}","version":1,{settings},"tiles":[[0,0]]}}"#
+    ));
+    let err = Project::open(&path).err().unwrap().to_string();
+    assert!(err.contains("missing tile 0 0"), "{err}");
+
+    // Fields added in later versions are optional, so a short version 1 file opens.
+    write_header(&format!(
+        r#"{{"format":"{FORMAT}","version":1,{settings},"tiles":[]}}"#
+    ));
+    let p = Project::open(&path).unwrap();
+    assert_eq!(p.settings.game_mode, Mode::Creative);
+    fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn a_project_exports_the_same_world_as_a_direct_import() {
+    // 100 x 70 does not fill whole tiles or chunks, so void edges are tested too.
+    let map = hill(100, 70);
+    let import = whole_block_import();
+    let (direct, direct_report) = terrain::generate(&map, &import).unwrap();
+
+    let path = temp("export");
+    let mut p = Project::from_heightmap(&map, &import).unwrap();
+    p.save(&path).unwrap();
+    let mut p = Project::open(&path).unwrap();
+    let (world, report) = p.to_world().unwrap();
+    fs::remove_file(&path).unwrap();
+
+    assert_eq!(world.chunk_count(), direct.chunk_count());
+    assert_eq!(world.bounds(), direct.bounds());
+    assert_eq!(report.columns, 7000);
+    assert_eq!(
+        (
+            report.water,
+            report.beach,
+            report.grass,
+            report.cliff,
+            report.snow
+        ),
+        (
+            direct_report.water,
+            direct_report.beach,
+            direct_report.grass,
+            direct_report.cliff,
+            direct_report.snow
+        )
+    );
+    assert_eq!(report.spawn, direct_report.spawn);
+    let (x0, x1, z0, z1) = direct.bounds().unwrap();
+    for x in x0..=x1 {
+        for z in z0..=z1 {
+            assert_eq!(world.top_y(x, z), direct.top_y(x, z), "column {x} {z}");
+            if let Some(top) = direct.top_y(x, z) {
+                for y in [top - 4, top - 1, top] {
+                    let (a, b) = (world.get(x, y, z), direct.get(x, y, z));
+                    assert_eq!(world.block(a), direct.block(b), "block {x} {y} {z}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn imports_keep_fractions_of_a_block() {
+    let map = Heightmap::from_values(2, 1, 65535.0, vec![0.0, 65535.0]);
+    let import = terrain::Settings {
+        min_y: 60,
+        max_y: 61,
+        ..terrain::Settings::default()
+    };
+    let mut p = Project::from_heightmap(&map, &import).unwrap();
+    let resized = map.resized(4, 1);
+    let mut q = Project::from_heightmap(&resized, &import).unwrap();
+    assert_eq!(p.height(-1, 0).unwrap(), Some(60.0));
+    assert_eq!(p.height(0, 0).unwrap(), Some(61.0));
+    let mid = q.height(-1, 0).unwrap().unwrap();
+    assert!(mid > 60.0 && mid < 61.0, "{mid}");
+}
+
+#[test]
+fn fractional_heights_export_the_same_as_a_direct_import() {
+    // The test island's heights fall between whole blocks, so rounding must match.
+    let map = terrain::island::island(256, 5);
+    let import = terrain::Settings::default();
+    let (direct, _) = terrain::generate(&map, &import).unwrap();
+    let mut p = Project::from_heightmap(&map, &import).unwrap();
+    let (world, _) = p.to_world().unwrap();
+    for x in -128..128 {
+        for z in -128..128 {
+            assert_eq!(world.top_y(x, z), direct.top_y(x, z), "column {x} {z}");
+        }
+    }
+}

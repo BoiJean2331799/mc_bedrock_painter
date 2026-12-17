@@ -4,8 +4,9 @@ A terrain painter for **Minecraft Bedrock Edition**, like WorldPainter but writi
 worlds directly. Bedrock add-ons can't change the shape of terrain, so the way to get a
 hand-shaped world on Bedrock is to build the world file itself.
 
-**Status:** phase 2 of the plan. A Rust library writes Bedrock worlds, and the `bpaint`
-command-line tool turns heightmap images into terrain. The painting app comes later.
+**Status:** phase 3 of the plan. A Rust library writes Bedrock worlds, the `bpaint`
+command-line tool turns heightmap images into terrain, and projects (the painting app's own
+file, with undo and redo) are in place. The painting app window comes next.
 
 ## Try it
 
@@ -63,6 +64,35 @@ All columns sit on stone with bedrock at the bottom. Each chunk gets the ocean, 
 plains biome, whichever covers most of it. A 1024 x 1024 island builds and saves in about
 2 seconds on 4 cores, using about 200 MB of memory.
 
+## Projects
+
+A project is the map you work on, saved as one `.bpaint` file, separate from the world it
+exports to. The app will open and save these; for now `bpaint` can make one from a heightmap
+and export it.
+
+```
+cargo run --release -p bpaint -- project new island.bpaint --from island.png --name "Painter Island"
+cargo run --release -p bpaint -- project info island.bpaint
+cargo run --release -p bpaint -- project export island.bpaint --mcworld island.mcworld
+```
+
+`project new` takes the same options as `import`. Exporting a project builds exactly the same
+blocks as importing the heightmap directly.
+
+Inside, the map is split into tiles of 128 x 128 columns. Each column has a height kept to
+1/256 of a block, so small brush strokes add up, and a strength from 0 to 255 for each paint
+layer (layers will choose materials and plants later). A column can also be empty (void).
+
+- **File:** a zip holding `project.json` (format version, export settings, layer names, tile
+  list) and one `tiles/X_Z.tile` per tile. Opening reads only `project.json`; tiles load when
+  first used, so large maps open at once. Saving writes a new file beside the old one and
+  then swaps it in, so a crash never leaves a half-written project. Unchanged tiles are
+  copied without being read.
+- **Versions:** files from older versions are upgraded when opened; a file from a newer
+  version of the app is refused with a message, rather than opened and damaged.
+- **Undo and redo:** changes are grouped into steps, such as one brush stroke. Each step keeps
+  a copy of every tile it changed, up to 512 MB of history, dropping the oldest steps first.
+
 ## Load it on a Bedrock Dedicated Server
 
 1. Stop the server.
@@ -79,6 +109,7 @@ On a Windows PC with Minecraft installed, double-clicking a `.mcworld` imports i
 ```
 crates/bedrock   library: NBT, subchunks, LevelDB, level.dat, World
 crates/terrain   heightmaps, surface rules, parallel generation, test island
+crates/project   projects: tiles, undo and redo, project file, export
 crates/cli       bpaint command-line tool
 ```
 

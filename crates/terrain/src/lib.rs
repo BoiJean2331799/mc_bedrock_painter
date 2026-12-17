@@ -10,5 +10,5 @@ pub mod heightmap;
 pub mod island;
 pub mod surface;
 
-pub use generate::{Settings, generate};
+pub use generate::{Grid, Report, Settings, generate, generate_grid};
 pub use heightmap::Heightmap;

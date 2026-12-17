@@ -1,0 +1,624 @@
+//! A painter project: the map you edit, kept apart from the Bedrock world it exports to.
+//!
+//! - The map is split into [`tile::Tile`]s of 128 x 128 columns, each with a fixed-point
+//!   height and a strength for every paint layer.
+//! - Edits are grouped into steps ([`Project::begin_edit`] / [`Project::end_edit`]) that
+//!   can be undone and redone. Each step keeps a copy of every tile it changed, taken just
+//!   before the first change, inside a memory budget.
+//! - The project file is a zip: `project.json` (settings, layer names, format version)
+//!   and one `tiles/X_Z.tile` per tile. Opening a project reads only `project.json`;
+//!   tiles load the first time they are read, so large maps open at once.
+
+pub mod tile;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+
+use bedrock::{GameMode, World};
+use serde::{Deserialize, Serialize};
+use terrain::{Grid, Heightmap, Report};
+
+pub use tile::{LayerId, TILE, Tile};
+
+/// What `project.json` says it is.
+pub const FORMAT: &str = "mc_bedrock_painter project";
+/// The project file version this code writes. Older versions are upgraded when opened;
+/// newer ones are refused, so an old copy of the app never damages a newer project.
+pub const VERSION: u32 = 1;
+
+/// Undo history keeps tile copies up to this many bytes, dropping the oldest steps.
+pub const DEFAULT_UNDO_BUDGET: usize = 512 * 1024 * 1024;
+
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    /// The file is not a project, is damaged, or is from a newer version of the app.
+    Format(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "file error: {e}"),
+            Error::Format(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+impl From<zip::result::ZipError> for Error {
+    fn from(e: zip::result::ZipError) -> Self {
+        match e {
+            zip::result::ZipError::Io(e) => Error::Io(e),
+            other => Error::Format(format!("the project file is damaged: {other}")),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Game mode as written in the project file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Survival,
+    #[default]
+    Creative,
+    Adventure,
+}
+
+impl From<Mode> for GameMode {
+    fn from(m: Mode) -> Self {
+        match m {
+            Mode::Survival => GameMode::Survival,
+            Mode::Creative => GameMode::Creative,
+            Mode::Adventure => GameMode::Adventure,
+        }
+    }
+}
+
+/// Settings used when the project is exported.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub name: String,
+    pub sea_level: i32,
+    #[serde(default)]
+    pub snow_line: Option<i32>,
+    #[serde(default)]
+    pub game_mode: Mode,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            name: "Bedrock Painter world".into(),
+            sea_level: 62,
+            snow_line: None,
+            game_mode: Mode::Creative,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerDef {
+    pub id: LayerId,
+    pub name: String,
+}
+
+/// `project.json`.
+#[derive(Debug, Serialize, Deserialize)]
+struct Header {
+    format: String,
+    version: u32,
+    settings: Settings,
+    #[serde(default)]
+    layers: Vec<LayerDef>,
+    /// Every tile in the file, as [x, z].
+    tiles: Vec<[i32; 2]>,
+}
+
+/// Upgrades a header read from an older project file. Version 1 is the first, so there
+/// is nothing to upgrade yet; later versions add their steps here.
+fn upgrade(header: Header) -> Result<Header> {
+    if header.format != FORMAT {
+        return Err(Error::Format(
+            "this is not a Bedrock Painter project".into(),
+        ));
+    }
+    match header.version {
+        0 => Err(Error::Format("project file version 0 is not valid".into())),
+        v if v > VERSION => Err(Error::Format(format!(
+            "this project was saved by a newer version of the app (file version {v}, this app reads up to {VERSION}); update the app to open it"
+        ))),
+        _ => Ok(header),
+    }
+}
+
+fn tile_name((x, z): (i32, i32)) -> String {
+    format!("tiles/{x}_{z}.tile")
+}
+
+enum Slot {
+    /// In the project file, not read yet.
+    OnDisk,
+    Loaded(Tile),
+}
+
+/// One undo or redo step: each tile it touched, as it was before (`None`: no tile).
+struct Step {
+    name: String,
+    tiles: Vec<((i32, i32), Option<Tile>)>,
+}
+
+impl Step {
+    fn size(&self) -> usize {
+        self.tiles
+            .iter()
+            .map(|(_, t)| 16 + t.as_ref().map_or(0, Tile::size))
+            .sum()
+    }
+}
+
+#[derive(Default)]
+struct History {
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    open: Option<(Step, HashSet<(i32, i32)>)>,
+    budget: usize,
+}
+
+impl History {
+    fn trim(&mut self) {
+        let mut used: usize = self.undo.iter().chain(&self.redo).map(Step::size).sum();
+        while used > self.budget && !self.undo.is_empty() {
+            used -= self.undo.remove(0).size();
+        }
+    }
+}
+
+pub struct Project {
+    pub settings: Settings,
+    layers: Vec<LayerDef>,
+    tiles: HashMap<(i32, i32), Slot>,
+    /// The file tiles marked `OnDisk` are read from.
+    file: Option<(PathBuf, zip::ZipArchive<BufReader<File>>)>,
+    /// Tiles changed since the last save, so they can't be dropped from memory.
+    changed: HashSet<(i32, i32)>,
+    /// Anything changed since the last save, settings and layers included.
+    unsaved: bool,
+    history: History,
+}
+
+impl Project {
+    pub fn new(settings: Settings) -> Self {
+        Project {
+            settings,
+            layers: Vec::new(),
+            tiles: HashMap::new(),
+            file: None,
+            changed: HashSet::new(),
+            unsaved: true,
+            history: History {
+                budget: DEFAULT_UNDO_BUDGET,
+                ..History::default()
+            },
+        }
+    }
+
+    /// A project holding a heightmap, placed and scaled the way `terrain::generate` would
+    /// build it, but keeping heights to 1/256 of a block.
+    pub fn from_heightmap(map: &Heightmap, import: &terrain::Settings) -> Result<Self> {
+        import.check().map_err(Error::Format)?;
+        let mut project = Project::new(Settings {
+            name: import.name.clone(),
+            sea_level: import.sea_level,
+            snow_line: Some(import.resolved_snow_line()),
+            game_mode: match import.game_mode {
+                GameMode::Survival => Mode::Survival,
+                GameMode::Creative => Mode::Creative,
+                GameMode::Adventure => Mode::Adventure,
+            },
+        });
+        let heights = import.exact_heights(map);
+        // The same placement as Grid::centred: the middle of the image on x = 0, z = 0.
+        let (x0, z0) = (-(map.width as i32 / 2), -(map.height as i32 / 2));
+        for pz in 0..map.height {
+            for px in 0..map.width {
+                let h = heights[pz * map.width + px];
+                project.set_height(x0 + px as i32, z0 + pz as i32, Some(h))?;
+            }
+        }
+        project.unsaved = true;
+        Ok(project)
+    }
+
+    pub fn set_undo_budget(&mut self, bytes: usize) {
+        self.history.budget = bytes;
+        self.history.trim();
+    }
+
+    /// True when something changed since the project was last saved or opened.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.unsaved
+    }
+
+    /// Where the project was last saved or opened from.
+    pub fn path(&self) -> Option<&Path> {
+        self.file.as_ref().map(|(p, _)| p.as_path())
+    }
+
+    // ---- Tiles ----
+
+    /// Every tile, loaded or not, in a stable order.
+    pub fn tile_keys(&self) -> Vec<(i32, i32)> {
+        let mut keys: Vec<_> = self.tiles.keys().copied().collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    pub fn loaded_tile_count(&self) -> usize {
+        self.tiles
+            .values()
+            .filter(|s| matches!(s, Slot::Loaded(_)))
+            .count()
+    }
+
+    fn load(&mut self, key: (i32, i32)) -> Result<()> {
+        if !matches!(self.tiles.get(&key), Some(Slot::OnDisk)) {
+            return Ok(());
+        }
+        let (_, archive) = self
+            .file
+            .as_mut()
+            .expect("tiles on disk always come with a file");
+        let mut bytes = Vec::new();
+        archive.by_name(&tile_name(key))?.read_to_end(&mut bytes)?;
+        let tile = Tile::from_bytes(&bytes)
+            .map_err(|e| Error::Format(format!("tile {} {}: {e}", key.0, key.1)))?;
+        self.tiles.insert(key, Slot::Loaded(tile));
+        Ok(())
+    }
+
+    /// A tile, read from the file if needed. `None` where the map has no tile.
+    pub fn tile(&mut self, key: (i32, i32)) -> Result<Option<&Tile>> {
+        self.load(key)?;
+        Ok(match self.tiles.get(&key) {
+            Some(Slot::Loaded(t)) => Some(t),
+            _ => None,
+        })
+    }
+
+    /// A tile to change, made (all void) if missing. Inside an edit, the tile is copied
+    /// into the undo step the first time it is changed.
+    fn tile_mut(&mut self, key: (i32, i32)) -> Result<&mut Tile> {
+        self.load(key)?;
+        if let Some((step, touched)) = self.history.open.as_mut()
+            && touched.insert(key)
+        {
+            let before = match self.tiles.get(&key) {
+                Some(Slot::Loaded(t)) => Some(t.clone()),
+                _ => None,
+            };
+            step.tiles.push((key, before));
+        }
+        self.changed.insert(key);
+        self.unsaved = true;
+        let slot = self
+            .tiles
+            .entry(key)
+            .or_insert_with(|| Slot::Loaded(Tile::void()));
+        match slot {
+            Slot::Loaded(t) => Ok(t),
+            Slot::OnDisk => unreachable!("loaded above"),
+        }
+    }
+
+    /// Drops tiles from memory that match the saved file; they load again when needed.
+    pub fn unload_saved_tiles(&mut self) {
+        if self.file.is_none() {
+            return;
+        }
+        for (key, slot) in self.tiles.iter_mut() {
+            if !self.changed.contains(key) {
+                *slot = Slot::OnDisk;
+            }
+        }
+    }
+
+    // ---- Columns ----
+
+    /// The height of a column in blocks; `None` where there is no ground.
+    pub fn height(&mut self, x: i32, z: i32) -> Result<Option<f32>> {
+        let (key, (lx, lz)) = tile::split(x, z);
+        Ok(self.tile(key)?.and_then(|t| t.height(lx, lz)))
+    }
+
+    /// Sets the height of a column in blocks; `None` removes the ground.
+    pub fn set_height(&mut self, x: i32, z: i32, height: Option<f32>) -> Result<()> {
+        let (key, (lx, lz)) = tile::split(x, z);
+        if height.is_none() && !self.tiles.contains_key(&key) {
+            return Ok(());
+        }
+        self.tile_mut(key)?.set_height(lx, lz, height);
+        Ok(())
+    }
+
+    // ---- Layers ----
+
+    pub fn layers(&self) -> &[LayerDef] {
+        &self.layers
+    }
+
+    /// Adds a paint layer, or returns the id of the layer with that name.
+    pub fn add_layer(&mut self, name: &str) -> LayerId {
+        if let Some(l) = self.layers.iter().find(|l| l.name == name) {
+            return l.id;
+        }
+        let id = self.layers.iter().map(|l| l.id + 1).max().unwrap_or(0);
+        self.layers.push(LayerDef {
+            id,
+            name: name.to_string(),
+        });
+        self.unsaved = true;
+        id
+    }
+
+    /// How strongly a layer is painted on a column, 0 to 255.
+    pub fn layer(&mut self, x: i32, z: i32, layer: LayerId) -> Result<u8> {
+        let (key, (lx, lz)) = tile::split(x, z);
+        Ok(self.tile(key)?.map_or(0, |t| t.layer(layer, lx, lz)))
+    }
+
+    pub fn set_layer(&mut self, x: i32, z: i32, layer: LayerId, strength: u8) -> Result<()> {
+        if !self.layers.iter().any(|l| l.id == layer) {
+            return Err(Error::Format(format!("there is no layer {layer}")));
+        }
+        let (key, (lx, lz)) = tile::split(x, z);
+        if strength == 0 && !self.tiles.contains_key(&key) {
+            return Ok(());
+        }
+        self.tile_mut(key)?.set_layer(layer, lx, lz, strength);
+        Ok(())
+    }
+
+    // ---- Undo and redo ----
+
+    /// Starts a step, such as one brush stroke. Every change until [`Project::end_edit`]
+    /// is undone together. Starting a step while one is open ends that one first.
+    pub fn begin_edit(&mut self, name: &str) {
+        self.end_edit();
+        self.history.open = Some((
+            Step {
+                name: name.to_string(),
+                tiles: Vec::new(),
+            },
+            HashSet::new(),
+        ));
+    }
+
+    /// Ends the open step. A new step clears the redo list.
+    pub fn end_edit(&mut self) {
+        if let Some((step, _)) = self.history.open.take()
+            && !step.tiles.is_empty()
+        {
+            self.history.undo.push(step);
+            self.history.redo.clear();
+            self.history.trim();
+        }
+    }
+
+    /// The name of the step [`Project::undo`] would undo.
+    pub fn undo_name(&self) -> Option<&str> {
+        self.history.undo.last().map(|s| s.name.as_str())
+    }
+
+    pub fn redo_name(&self) -> Option<&str> {
+        self.history.redo.last().map(|s| s.name.as_str())
+    }
+
+    /// Undoes the last step. Returns false when there is nothing to undo.
+    pub fn undo(&mut self) -> Result<bool> {
+        self.end_edit();
+        let Some(step) = self.history.undo.pop() else {
+            return Ok(false);
+        };
+        let back = self.swap_in(step)?;
+        self.history.redo.push(back);
+        Ok(true)
+    }
+
+    /// Redoes the last undone step. Returns false when there is nothing to redo.
+    pub fn redo(&mut self) -> Result<bool> {
+        self.end_edit();
+        let Some(step) = self.history.redo.pop() else {
+            return Ok(false);
+        };
+        let back = self.swap_in(step)?;
+        self.history.undo.push(back);
+        Ok(true)
+    }
+
+    /// Puts a step's tiles in place and returns a step holding the tiles they replaced.
+    fn swap_in(&mut self, step: Step) -> Result<Step> {
+        let mut replaced = Vec::with_capacity(step.tiles.len());
+        for (key, tile) in step.tiles {
+            self.load(key)?;
+            let current = match self.tiles.remove(&key) {
+                Some(Slot::Loaded(t)) => Some(t),
+                _ => None,
+            };
+            if let Some(t) = tile {
+                self.tiles.insert(key, Slot::Loaded(t));
+            }
+            replaced.push((key, current));
+            self.changed.insert(key);
+        }
+        self.unsaved = true;
+        Ok(Step {
+            name: step.name,
+            tiles: replaced,
+        })
+    }
+
+    // ---- Files ----
+
+    /// Saves the project. The file is written beside the target first and then moved into
+    /// place, so a crash while saving leaves the old file whole.
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        self.end_edit();
+        // Drop tiles that hold nothing, so the file only grows with real ground.
+        let keys = self.tile_keys();
+        for key in keys {
+            if let Some(Slot::Loaded(t)) = self.tiles.get(&key)
+                && t.is_empty()
+            {
+                self.tiles.remove(&key);
+            }
+        }
+        let keys = self.tile_keys();
+        let header = Header {
+            format: FORMAT.into(),
+            version: VERSION,
+            settings: self.settings.clone(),
+            layers: self.layers.clone(),
+            tiles: keys.iter().map(|&(x, z)| [x, z]).collect(),
+        };
+        let temp = path.with_extension("bpaint-saving");
+        {
+            let mut zip = zip::ZipWriter::new(BufWriter::new(File::create(&temp)?));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("project.json", options)?;
+            let json =
+                serde_json::to_vec_pretty(&header).map_err(|e| Error::Format(e.to_string()))?;
+            zip.write_all(&json)?;
+            for key in &keys {
+                match self.tiles.get(key) {
+                    Some(Slot::Loaded(t)) => {
+                        zip.start_file(tile_name(*key), options)?;
+                        zip.write_all(&t.to_bytes())?;
+                    }
+                    Some(Slot::OnDisk) => {
+                        // Unchanged tiles are copied still compressed, without reading them.
+                        let (_, archive) = self.file.as_mut().expect("tiles on disk need a file");
+                        zip.raw_copy_file(archive.by_name_raw(tile_name(*key).as_bytes())?)?;
+                    }
+                    None => unreachable!("keys come from the map"),
+                }
+            }
+            zip.finish()?.flush()?;
+        }
+        fs::rename(&temp, path)?;
+        let archive = zip::ZipArchive::new(BufReader::new(File::open(path)?))?;
+        self.file = Some((path.to_path_buf(), archive));
+        self.changed.clear();
+        self.unsaved = false;
+        Ok(())
+    }
+
+    /// Opens a project. Only the settings are read now; tiles load when first used.
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut archive = zip::ZipArchive::new(BufReader::new(File::open(path)?))
+            .map_err(|_| Error::Format("this is not a Bedrock Painter project".into()))?;
+        let header: Header = {
+            let mut json = Vec::new();
+            archive
+                .by_name("project.json")
+                .map_err(|_| Error::Format("this is not a Bedrock Painter project".into()))?
+                .read_to_end(&mut json)?;
+            serde_json::from_slice(&json)
+                .map_err(|e| Error::Format(format!("project.json can't be read: {e}")))?
+        };
+        let header = upgrade(header)?;
+        let names: BTreeSet<String> = archive
+            .file_names()
+            .filter_map(|n| n.ok().map(|n| n.into_owned()))
+            .collect();
+        let mut tiles = HashMap::new();
+        for &[x, z] in &header.tiles {
+            if !names.contains(&tile_name((x, z))) {
+                return Err(Error::Format(format!(
+                    "the project file is missing tile {x} {z}"
+                )));
+            }
+            tiles.insert((x, z), Slot::OnDisk);
+        }
+        Ok(Project {
+            settings: header.settings,
+            layers: header.layers,
+            tiles,
+            file: Some((path.to_path_buf(), archive)),
+            changed: HashSet::new(),
+            unsaved: false,
+            history: History {
+                budget: DEFAULT_UNDO_BUDGET,
+                ..History::default()
+            },
+        })
+    }
+
+    // ---- Export ----
+
+    /// Every column's top in whole blocks, over the smallest rectangle of tiles that holds
+    /// the map. Columns without ground are [`Grid::VOID`].
+    pub fn grid(&mut self) -> Result<Grid> {
+        let keys = self.tile_keys();
+        let Some(&(first_x, first_z)) = keys.first() else {
+            return Err(Error::Format("the project has no ground to export".into()));
+        };
+        let (mut tx0, mut tx1, mut tz0, mut tz1) = (first_x, first_x, first_z, first_z);
+        for &(x, z) in &keys {
+            (tx0, tx1, tz0, tz1) = (tx0.min(x), tx1.max(x), tz0.min(z), tz1.max(z));
+        }
+        let width = (tx1 - tx0 + 1) as usize * TILE;
+        let height = (tz1 - tz0 + 1) as usize * TILE;
+        let mut heights = vec![Grid::VOID; width * height];
+        for key in keys {
+            let Some(tile) = self.tile(key)? else {
+                continue;
+            };
+            let (ox, oz) = ((key.0 - tx0) as usize * TILE, (key.1 - tz0) as usize * TILE);
+            for lz in 0..TILE {
+                for lx in 0..TILE {
+                    let raw = tile.raw_height(lx, lz);
+                    if raw != tile::VOID {
+                        heights[(oz + lz) * width + ox + lx] = terrain::generate::to_block(raw);
+                    }
+                }
+            }
+        }
+        Ok(Grid {
+            width,
+            height,
+            x0: tx0 * TILE as i32,
+            z0: tz0 * TILE as i32,
+            heights,
+        })
+    }
+
+    /// Builds the Bedrock world.
+    pub fn to_world(&mut self) -> Result<(World, Report)> {
+        let grid = self.grid()?;
+        let settings = terrain::Settings {
+            name: self.settings.name.clone(),
+            sea_level: self.settings.sea_level,
+            snow_line: self.settings.snow_line,
+            game_mode: self.settings.game_mode.into(),
+            ..terrain::Settings::default()
+        };
+        terrain::generate_grid(&grid, &settings).map_err(Error::Format)
+    }
+}
+
+#[cfg(test)]
+mod tests;

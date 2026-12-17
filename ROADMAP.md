@@ -20,12 +20,12 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 11. [x] Read 8 and 16-bit PNG heightmaps, show the value range, scale with smoothing
 12. [x] Sea level water and surface rules
 13. [x] Parallel export; test a 1024 x 1024 island
-14. [ ] (you) Load the island on the server
+14. [x] (you) Load the island on the server
 
 ## Phase 3: Project data
-15. [ ] Tile store on disk (128 x 128 tiles), fixed-point height, layer masks
-16. [ ] Undo and redo
-17. [ ] Versioned project file
+15. [x] Tile store on disk (128 x 128 tiles), fixed-point height, layer masks
+16. [x] Undo and redo
+17. [x] Versioned project file
 
 ## Phase 4: The app window
 18. [ ] Tauri 2 app, Vite + TypeScript front end

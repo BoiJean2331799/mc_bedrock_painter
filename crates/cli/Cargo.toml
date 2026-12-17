@@ -7,3 +7,4 @@ description = "Command-line tool for mc_bedrock_painter"
 [dependencies]
 bedrock = { path = "../bedrock" }
 terrain = { path = "../terrain" }
+project = { path = "../project" }

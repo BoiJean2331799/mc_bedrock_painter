@@ -9,6 +9,10 @@
 //!       Turns a heightmap into a world, with water up to the sea level.
 //!   bpaint island FILE.png [--size N] [--seed N]
 //!       Draws a test island heightmap.
+//!   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
+//!   bpaint project info FILE.bpaint
+//!   bpaint project export FILE.bpaint [--out DIR | --mcworld FILE]
+//!       Makes, describes and exports painter projects (the app's own file).
 //!   bpaint check DIR
 //!       Reads a world folder back and prints what it holds.
 
@@ -16,6 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bedrock::{GameMode, World, blocks};
+use project::Project;
 use terrain::{Heightmap, Settings};
 
 fn main() -> ExitCode {
@@ -26,6 +31,7 @@ fn main() -> ExitCode {
         Some("info") => info(&args[1..]),
         Some("import") => import(&args[1..]),
         Some("island") => island(&args[1..]),
+        Some("project") => project_command(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -47,6 +53,9 @@ const USAGE: &str = "usage:
       [--min-y Y] [--max-y Y] [--keep-range] [--sea-level Y] [--snow-line Y]
       [--scale F | --size WxH] [--blur R]
   bpaint island FILE.png [--size N] [--seed N]
+  bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
+  bpaint project info FILE.bpaint
+  bpaint project export FILE.bpaint [--out DIR | --mcworld FILE]
   bpaint check DIR";
 
 /// Reads `--flag value` pairs.
@@ -137,7 +146,8 @@ fn info(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn import(args: &[String]) -> Result<(), String> {
+/// Reads the heightmap and every import option: resize, blur, heights, sea and snow.
+fn prepare_import(args: &[String]) -> Result<(Heightmap, Settings), String> {
     let (path, mut map) = load_heightmap(args)?;
     if let Some(size) = flag(args, "--size") {
         let (w, h) = size
@@ -183,6 +193,11 @@ fn import(args: &[String]) -> Result<(), String> {
             GameMode::Creative
         },
     };
+    Ok((map, settings))
+}
+
+fn import(args: &[String]) -> Result<(), String> {
+    let (map, settings) = prepare_import(args)?;
     let start = std::time::Instant::now();
     let (world, report) = terrain::generate(&map, &settings)?;
     println!(
@@ -195,6 +210,11 @@ fn import(args: &[String]) -> Result<(), String> {
         settings.sea_level,
         report.snow_line
     );
+    print_report(&report);
+    save(&world, args, "imported_world")
+}
+
+fn print_report(report: &terrain::Report) {
     println!(
         "  Water {}%, beach {}%, grass {}%, cliffs {}%, snow {}%",
         report.percent(report.water),
@@ -205,7 +225,97 @@ fn import(args: &[String]) -> Result<(), String> {
     );
     let (x, y, z) = report.spawn;
     println!("  Spawn: {x} {y} {z}");
-    save(&world, args, "imported_world")
+}
+
+fn project_command(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("new") => project_new(&args[1..]),
+        Some("info") => project_info(&args[1..]),
+        Some("export") => project_export(&args[1..]),
+        _ => Err(format!("unknown project command\n{USAGE}")),
+    }
+}
+
+fn project_new(args: &[String]) -> Result<(), String> {
+    let file = PathBuf::from(positional(args).ok_or("give the project's file name")?);
+    if file.exists() {
+        return Err(format!(
+            "{} already exists; pick a new name",
+            file.display()
+        ));
+    }
+    let from = flag(args, "--from").ok_or("give a heightmap with --from FILE.png")?;
+    let mut import_args = vec![from.to_string()];
+    import_args.extend(args.iter().cloned());
+    let (map, settings) = prepare_import(&import_args)?;
+    let start = std::time::Instant::now();
+    let mut project = Project::from_heightmap(&map, &settings).map_err(|e| e.to_string())?;
+    project.save(&file).map_err(|e| e.to_string())?;
+    println!(
+        "Wrote project {} ({} tiles) in {:.1}s",
+        file.display(),
+        project.tile_keys().len(),
+        start.elapsed().as_secs_f32()
+    );
+    Ok(())
+}
+
+fn open_project(args: &[String]) -> Result<(PathBuf, Project), String> {
+    let file = PathBuf::from(positional(args).ok_or("give the project's file name")?);
+    let project = Project::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok((file, project))
+}
+
+fn project_info(args: &[String]) -> Result<(), String> {
+    let (file, mut project) = open_project(args)?;
+    let s = project.settings.clone();
+    println!("{}", file.display());
+    println!("  Name: {}", s.name);
+    println!("  Sea level: {}", s.sea_level);
+    if let Some(snow) = s.snow_line {
+        println!("  Snow line: {snow}");
+    }
+    println!("  Game mode: {:?}", s.game_mode);
+    let tiles = project.tile_keys();
+    println!("  Tiles: {} (128 x 128 blocks each)", tiles.len());
+    if !project.layers().is_empty() {
+        let names: Vec<_> = project.layers().iter().map(|l| l.name.as_str()).collect();
+        println!("  Layers: {}", names.join(", "));
+    }
+    let grid = project.grid().map_err(|e| e.to_string())?;
+    let tops: Vec<i32> = grid
+        .heights
+        .iter()
+        .copied()
+        .filter(|&h| h != terrain::Grid::VOID)
+        .collect();
+    println!(
+        "  Area: x {} to {}, z {} to {}",
+        grid.x0,
+        grid.x0 + grid.width as i32 - 1,
+        grid.z0,
+        grid.z0 + grid.height as i32 - 1
+    );
+    println!(
+        "  Ground: {} columns, heights {} to {}",
+        tops.len(),
+        tops.iter().min().unwrap_or(&0),
+        tops.iter().max().unwrap_or(&0)
+    );
+    Ok(())
+}
+
+fn project_export(args: &[String]) -> Result<(), String> {
+    let (_, mut project) = open_project(args)?;
+    let start = std::time::Instant::now();
+    let (world, report) = project.to_world().map_err(|e| e.to_string())?;
+    println!(
+        "Built {} chunks in {:.1}s",
+        world.chunk_count(),
+        start.elapsed().as_secs_f32()
+    );
+    print_report(&report);
+    save(&world, args, "exported_world")
 }
 
 fn island(args: &[String]) -> Result<(), String> {

@@ -59,3 +59,9 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 34. [ ] Re-export only changed chunks
 35. [ ] Cave and overhang volume layers
 36. [ ] Signed installers for Windows and Mac (unsigned builds come from CI since phase 4)
+
+## Backlog: ideas for later
+Ideas suggested while building, worked on after the phases above.
+
+- Heightmap generator: New > Generate (size, seed, shape, roughness, sea, live preview) and
+  Export heightmap PNG from any project. (Suggested Dec 17, 2026)

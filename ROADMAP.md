@@ -76,3 +76,8 @@ Ideas suggested while building, worked on after the phases above.
   one round brush (`brush::falloff`); a picture brush becomes another source for the weight
   per block. (Suggested Dec 17, 2026) **Done Dec 17, 2026:** `project::shape`, the Brush shape
   picker with 8 built-in pictures, Add PNG, edge fades and turning.
+- Brush maker: make picture brushes inside the app instead of drawing a PNG elsewhere. A small
+  square canvas to paint white and black with a soft or hard pen, plus quick starts: a shape
+  (circle, star, ridge, ring), noise with size and roughness, or a piece of the current map's
+  terrain picked up as a brush. Live preview, then save to the brush picker (the app data
+  `brushes` folder) or as a PNG to share. (Suggested Dec 17, 2026)

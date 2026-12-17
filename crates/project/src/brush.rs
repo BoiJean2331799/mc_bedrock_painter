@@ -9,7 +9,8 @@ pub enum Tool {
     Raise,
     /// Removes `strength` blocks in the middle of each dab.
     Lower,
-    /// Moves each column towards the average of its neighbours; `strength` is 0 to 1.
+    /// Moves each column towards the average of the columns around it; `strength` is 0 to
+    /// 1. The area averaged grows with the brush, so a big brush evens out big bumps.
     Smooth,
     /// Moves each column towards `target`; `strength` is 0 to 1.
     Flatten,
@@ -41,6 +42,32 @@ pub fn falloff(d: f32, radius: f32) -> f32 {
     t * t
 }
 
+/// How many columns each way Smooth averages over: a quarter of the radius, 1 to 16.
+fn smooth_reach(radius: f32) -> i32 {
+    ((radius / 4.0).round() as i32).clamp(1, 16)
+}
+
+/// Summed-area tables of the heights and of the columns that have ground, each with a row
+/// and column of zeros in front, so (w + 1) by (h + 1).
+fn summed_area(values: &[Option<f32>], w: usize, h: usize) -> (Vec<f64>, Vec<f64>) {
+    let sw = w + 1;
+    let mut sums = vec![0.0; sw * (h + 1)];
+    let mut counts = vec![0.0; sw * (h + 1)];
+    for z in 0..h {
+        let (mut row_sum, mut row_count) = (0.0, 0.0);
+        for x in 0..w {
+            if let Some(v) = values[z * w + x] {
+                row_sum += v as f64;
+                row_count += 1.0;
+            }
+            let i = (z + 1) * sw + x + 1;
+            sums[i] = sums[i - sw] + row_sum;
+            counts[i] = counts[i - sw] + row_count;
+        }
+    }
+    (sums, counts)
+}
+
 impl Project {
     /// Applies one dab and returns the tiles it changed. Columns without ground are left
     /// alone; brushes shape ground, they don't make it.
@@ -50,9 +77,17 @@ impl Project {
         let z0 = (dab.z - r).floor() as i32;
         let x1 = (dab.x + r).ceil() as i32;
         let z1 = (dab.z + r).ceil() as i32;
-        // Smoothing reads one column past the edge.
-        let (rx0, rz0) = (x0 - 1, z0 - 1);
-        let (w, h) = ((x1 - x0 + 3) as usize, (z1 - z0 + 3) as usize);
+        // Smoothing averages a square `kr` columns each way, so it reads that far past the edge.
+        let kr = if dab.tool == Tool::Smooth {
+            smooth_reach(r)
+        } else {
+            0
+        };
+        let (rx0, rz0) = (x0 - kr, z0 - kr);
+        let (w, h) = (
+            (x1 - x0 + 1 + 2 * kr) as usize,
+            (z1 - z0 + 1 + 2 * kr) as usize,
+        );
         let mut before = Vec::with_capacity(w * h);
         for z in rz0..rz0 + h as i32 {
             for x in rx0..rx0 + w as i32 {
@@ -60,6 +95,22 @@ impl Project {
             }
         }
         let at = |x: i32, z: i32| before[(z - rz0) as usize * w + (x - rx0) as usize];
+        // Running sums of heights and of columns with ground, so each average is four lookups.
+        let (sums, counts) = if kr > 0 {
+            summed_area(&before, w, h)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let mean = |x: i32, z: i32| -> f32 {
+            // The square from (x - kr, z - kr) to (x + kr, z + kr), as indices into the sums,
+            // which have one extra row and column of zeros in front.
+            let (ax, az) = ((x - kr - rx0) as usize, (z - kr - rz0) as usize);
+            let (bx, bz) = (ax + 2 * kr as usize + 1, az + 2 * kr as usize + 1);
+            let sw = w + 1;
+            let pick =
+                |t: &[f64]| t[bz * sw + bx] - t[az * sw + bx] - t[bz * sw + ax] + t[az * sw + ax];
+            (pick(&sums) / pick(&counts).max(1.0)) as f32
+        };
 
         let mut changed = std::collections::BTreeSet::new();
         for z in z0..=z1 {
@@ -75,18 +126,8 @@ impl Project {
                     Tool::Raise => current + dab.strength * weight,
                     Tool::Lower => current - dab.strength * weight,
                     Tool::Smooth => {
-                        let mut sum = 0.0;
-                        let mut n = 0.0;
-                        for dz in -1..=1 {
-                            for dx in -1..=1 {
-                                if let Some(v) = at(x + dx, z + dz) {
-                                    sum += v;
-                                    n += 1.0;
-                                }
-                            }
-                        }
                         let k = (dab.strength * weight).clamp(0.0, 1.0);
-                        current + (sum / n - current) * k
+                        current + (mean(x, z) - current) * k
                     }
                     Tool::Flatten => {
                         let k = (dab.strength * weight).clamp(0.0, 1.0);
@@ -157,6 +198,29 @@ mod tests {
         assert_eq!(p.height(9, 0).unwrap(), Some(64.0), "outside the radius");
         p.apply_dab(&dab(Tool::Lower, 2.0)).unwrap();
         assert!((p.height(0, 0).unwrap().unwrap() - 64.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn smooth_evens_out_a_hill_as_wide_as_the_brush() {
+        // A cone 12 blocks across its base and 20 blocks high, like a bump on the map.
+        let mut p = flat(64.0);
+        for z in -12..=12 {
+            for x in -12..=12 {
+                let d = ((x * x + z * z) as f32).sqrt();
+                p.set_height(x, z, Some(64.0 + (20.0 - d * 20.0 / 12.0).max(0.0)))
+                    .unwrap();
+            }
+        }
+        // The app's default: a 16-block brush at strength 30, a dozen dabs in one place.
+        let mut d = dab(Tool::Smooth, 0.3);
+        d.radius = 16.0;
+        for _ in 0..12 {
+            p.apply_dab(&d).unwrap();
+        }
+        let top = p.height(0, 0).unwrap().unwrap();
+        assert!(top < 76.0, "the top only went down to {top}");
+        // Smoothing moves ground around; it doesn't dig below the flat ground.
+        assert!(p.height(30, 0).unwrap().unwrap() >= 64.0);
     }
 
     #[test]

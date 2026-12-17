@@ -101,6 +101,8 @@ function dabStrength(): number {
       return s * 4; // blocks in the middle of each dab
     case "noise":
       return s * 1.5;
+    case "smooth":
+      return s; // share of the way to the average around each column
     default:
       return s * 0.5; // share of the way to the target
   }

@@ -79,6 +79,13 @@ jobs:
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
             target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+      # The command-line tool on its own, so the app download holds only the app. On a Mac,
+      # double-clicking bpaint opens a Terminal window, which looked like part of the app.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bpaint-command-line-${{ matrix.name }}
+          path: |
             target/release/bpaint
             target/release/bpaint.exe
           if-no-files-found: error

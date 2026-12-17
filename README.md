@@ -20,7 +20,8 @@ newest green **CI** run, and download from **Artifacts** at the bottom:
 - **bedrock-painter-macos**: a `.dmg` that runs on Intel and Apple Silicon Macs
 - **bedrock-painter-linux**: a `.deb` and an `.AppImage`
 
-Each artifact also holds the `bpaint` command-line tool. The builds aren't signed yet, so the
+The `bpaint` command-line tool is a separate download, **bpaint-command-line-…**; it runs in a
+terminal, so open the app itself, not `bpaint`, to paint. The builds aren't signed yet, so the
 first time: on a Mac, open the app, then go to System Settings > Privacy & Security and choose
 **Open Anyway**; on Windows, choose **More info** > **Run anyway**.
 

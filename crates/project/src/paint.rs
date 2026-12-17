@@ -3,9 +3,8 @@
 
 use terrain::paint::{BIOMES, Feature, TERRAINS};
 
-use crate::brush::falloff;
 use crate::tile::split;
-use crate::{LayerId, Project, Result};
+use crate::{LayerId, Project, Result, Shape};
 
 /// The layer holding painted ground types.
 pub const TERRAIN_LAYER: &str = "Ground type";
@@ -69,6 +68,15 @@ impl Project {
     /// Applies one paint dab and returns the tiles it changed. Only columns with ground are
     /// painted.
     pub fn apply_paint_dab(&mut self, dab: &PaintDab) -> Result<Vec<(i32, i32)>> {
+        self.apply_shaped_paint_dab(dab, &Shape::default())
+    }
+
+    /// Applies one paint dab with a brush shape (round, square or a picture).
+    pub fn apply_shaped_paint_dab(
+        &mut self,
+        dab: &PaintDab,
+        shape: &Shape,
+    ) -> Result<Vec<(i32, i32)>> {
         dab.paint.check()?;
         let name = dab.paint.layer_name();
         let id = match self.layer_id(name) {
@@ -77,21 +85,25 @@ impl Project {
             None => self.add_layer(name),
         };
         let r = dab.radius.max(0.5);
-        let (x0, z0) = ((dab.x - r).floor() as i32, (dab.z - r).floor() as i32);
-        let (x1, z1) = ((dab.x + r).ceil() as i32, (dab.z + r).ceil() as i32);
+        let reach = shape.reach(r);
+        let (x0, z0) = (
+            (dab.x - reach).floor() as i32,
+            (dab.z - reach).floor() as i32,
+        );
+        let (x1, z1) = ((dab.x + reach).ceil() as i32, (dab.z + reach).ceil() as i32);
         let mut changed = std::collections::BTreeSet::new();
         for z in z0..=z1 {
             for x in x0..=x1 {
-                let d =
-                    ((x as f32 + 0.5 - dab.x).powi(2) + (z as f32 + 0.5 - dab.z).powi(2)).sqrt();
-                if d >= r || self.height(x, z)?.is_none() {
+                let weight = shape.weight(x as f32 + 0.5 - dab.x, z as f32 + 0.5 - dab.z, r);
+                if weight <= 0.0 || self.height(x, z)?.is_none() {
                     continue;
                 }
                 let current = self.layer(x, z, id)?;
                 let new = match dab.paint {
                     Paint::Terrain(v) | Paint::Biome(v) => {
-                        // Solid inside, speckled over the outer quarter so edges blend.
-                        let solid = ((1.0 - d / r) * 4.0).min(1.0);
+                        // Solid where the brush is strong, speckled where it fades, so
+                        // edges blend.
+                        let solid = (weight * 4.0).min(1.0);
                         if terrain::paint::hash01(x, z, 77) >= solid {
                             continue;
                         }
@@ -103,7 +115,7 @@ impl Project {
                         }
                     }
                     Paint::Feature(_) => {
-                        let k = (dab.strength * falloff(d, r)).clamp(0.0, 1.0);
+                        let k = (dab.strength * weight).clamp(0.0, 1.0);
                         if k <= 0.0 {
                             continue;
                         }

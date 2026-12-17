@@ -42,6 +42,12 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    - **Trees** paints oak, birch, spruce, jungle, acacia, dark oak or cherry trees, or grass and
      flowers. Each stroke adds more; the dots on the map are the exact trees the world gets.
    - Pick from the list under the tools. Tick **Erase** (or press X) to remove what you picked.
+   - **Brush shape** works for every tool. Pick round, square or one of eight picture brushes
+     (mountain, mountain range, crater, hills, plateau, rocks, dunes, spots). Round and square
+     have an **Edge**: smooth, straight, hard, dome or spike. **Turn** rotates the brush, and
+     the outline on the map shows its shape. **Add PNG…** makes a brush from any picture:
+     white paints fully, black not at all. The app keeps its own copy, and **Remove** deletes
+     that copy.
 3. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
 4. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
    move and zoom, and changes while you paint. Drag in it to turn, right-drag to move, scroll
@@ -59,6 +65,7 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 | 6, 7, 8 | Ground, biome, trees |
 | X | Erase on or off |
 | [ and ] | Smaller or bigger brush |
+| , and . | Turn the brush 15° left or right |
 | F, + and − | Show the whole map, zoom in, zoom out |
 | V | Show or hide the 3D view |
 | B | Blocks near the middle of the 3D view, on or off |

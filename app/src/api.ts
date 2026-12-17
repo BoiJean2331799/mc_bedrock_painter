@@ -67,6 +67,20 @@ export interface PaintDab {
   erase: boolean;
 }
 
+export type Fade = "smooth" | "linear" | "hard" | "dome" | "spike";
+
+export interface BrushItem {
+  id: string;
+  name: string;
+  kind: "round" | "square" | "picture";
+  /** Added from a PNG, so it can be removed. */
+  removable: boolean;
+  /** 48 x 48 grey pixels, unturned. */
+  thumb: number[];
+}
+
+export const BRUSH_THUMB = 48;
+
 export interface Swatch {
   name: string;
   colour: [number, number, number];
@@ -106,6 +120,11 @@ export const api = {
     invoke<ArrayBuffer>("tile_image", { x, z, lod, biomes }),
   palettes: () => invoke<Palettes>("palettes"),
   paintDabs: (dabs: PaintDab[]) => invoke<[number, number][]>("paint_dabs", { dabs }),
+  brushes: () => invoke<BrushItem[]>("brushes"),
+  setBrush: (id: string, fade: Fade, angle: number) => invoke<void>("set_brush", { id, fade, angle }),
+  /** Adds a PNG brush and returns its id. */
+  addBrush: (path: string) => invoke<string>("add_brush", { path }),
+  removeBrush: (id: string) => invoke<void>("remove_brush", { id }),
   /** Painted ground types (1 byte each, 0 for none) at the points `heights` uses. */
   paintSamples: (x0: number, z0: number, nx: number, nz: number, step: number) =>
     invoke<ArrayBuffer>("paint_samples", { x0, z0, nx, nz, step }),

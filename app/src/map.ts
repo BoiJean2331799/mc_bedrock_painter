@@ -27,6 +27,13 @@ export class MapView {
   scale = 1;
   /** The brush circle, in world blocks, or null to hide it. */
   cursor: { x: number; z: number; radius: number } | null = null;
+  /** How the cursor draws the brush: its outline, how far it is turned (degrees,
+   * clockwise) and, for a picture brush, a white picture to lay over the map. */
+  brushShape: { kind: "round" | "square" | "picture"; angle: number; picture: HTMLCanvasElement | null } = {
+    kind: "round",
+    angle: 0,
+    picture: null,
+  };
 
   private tiles = new Set<string>();
   private versions = new Map<string, number>();
@@ -239,15 +246,28 @@ export class MapView {
     if (this.cursor) {
       const c = this.toScreen(this.cursor.x, this.cursor.z);
       const r = Math.max(this.cursor.radius * this.scale, 2);
+      const shape = this.brushShape;
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate((shape.angle * Math.PI) / 180);
+      if (shape.kind === "picture" && shape.picture) {
+        ctx.globalAlpha = 0.45;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(shape.picture, -r, -r, r * 2, r * 2);
+        ctx.globalAlpha = 1;
+      }
+      const outline = (grow: number) => {
+        ctx.beginPath();
+        if (shape.kind === "round") ctx.arc(0, 0, r + grow, 0, Math.PI * 2);
+        else ctx.rect(-r - grow, -r - grow, (r + grow) * 2, (r + grow) * 2);
+        ctx.stroke();
+      };
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = "rgb(0 0 0 / 0.7)";
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r + 1, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = "rgb(255 255 255 / 0.95)";
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.strokeStyle = shape.kind === "picture" ? "rgb(0 0 0 / 0.35)" : "rgb(0 0 0 / 0.7)";
+      outline(1);
+      ctx.strokeStyle = shape.kind === "picture" ? "rgb(255 255 255 / 0.5)" : "rgb(255 255 255 / 0.95)";
+      outline(0);
+      ctx.restore();
     }
 
     this.fetchWanted();

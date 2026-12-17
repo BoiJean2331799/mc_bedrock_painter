@@ -74,4 +74,5 @@ Ideas suggested while building, worked on after the phases above.
   edge fade (hard, smooth, spike), and custom brushes from a greyscale picture (mountain range,
   crater, rocks) that can be turned and resized, plus a few built-in ones. Today every tool uses
   one round brush (`brush::falloff`); a picture brush becomes another source for the weight
-  per block. (Suggested Dec 17, 2026)
+  per block. (Suggested Dec 17, 2026) **Done Dec 17, 2026:** `project::shape`, the Brush shape
+  picker with 8 built-in pictures, Add PNG, edge fades and turning.

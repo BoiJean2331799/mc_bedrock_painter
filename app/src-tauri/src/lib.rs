@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use project::{Dab, Mode, Paint, PaintDab, Project, Settings, Tool};
+use project::{Dab, Fade, Mask, Mode, Outline, Paint, PaintDab, Project, Settings, Shape, Tool};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::Response;
@@ -15,6 +15,19 @@ use terrain::paint::{BIOMES, Feature, TERRAINS};
 #[derive(Default)]
 struct Session {
     project: Option<Project>,
+    /// The brush shape every tool paints with.
+    shape: Shape,
+    /// Picture brushes: the built-in ones, then the ones added from PNG files.
+    pictures: Vec<Picture>,
+    /// Where added PNG brushes are kept, so they are there next time.
+    brush_dir: Option<PathBuf>,
+}
+
+struct Picture {
+    id: String,
+    mask: Arc<Mask>,
+    /// The copy in the brush folder, for brushes added from a file.
+    file: Option<PathBuf>,
 }
 
 type Shared = Arc<Mutex<Session>>;
@@ -31,6 +44,17 @@ fn with_project<T>(
     let mut session = lock(state);
     let project = session.project.as_mut().ok_or("no project is open")?;
     f(project)
+}
+
+/// Like [`with_project`], with the brush shape too.
+fn with_shaped_project<T>(
+    state: &Shared,
+    f: impl FnOnce(&mut Project, &Shape) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut session = lock(state);
+    let shape = session.shape.clone();
+    let project = session.project.as_mut().ok_or("no project is open")?;
+    f(project, &shape)
 }
 
 /// Runs slow work off the window's thread.
@@ -381,7 +405,7 @@ struct PaintRequest {
 /// Applies paint dabs and returns the tiles that changed.
 #[tauri::command]
 fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[i32; 2]>, String> {
-    with_project(&state, |p| {
+    with_shaped_project(&state, |p, shape| {
         let mut changed = std::collections::BTreeSet::new();
         for d in dabs {
             let paint = match d.layer.as_str() {
@@ -402,7 +426,10 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
                 strength: d.strength.clamp(0.0, 1.0),
                 erase: d.erase,
             };
-            changed.extend(p.apply_paint_dab(&dab).map_err(|e| e.to_string())?);
+            changed.extend(
+                p.apply_shaped_paint_dab(&dab, shape)
+                    .map_err(|e| e.to_string())?,
+            );
         }
         Ok(changed.into_iter().map(|(x, z)| [x, z]).collect())
     })
@@ -469,7 +496,7 @@ struct DabRequest {
 /// Applies dabs and returns the tiles that changed.
 #[tauri::command]
 fn dabs(state: State<'_, Shared>, dabs: Vec<DabRequest>) -> Result<Vec<[i32; 2]>, String> {
-    with_project(&state, |p| {
+    with_shaped_project(&state, |p, shape| {
         let mut changed = std::collections::BTreeSet::new();
         for d in dabs {
             let tool = match d.tool.as_str() {
@@ -489,10 +516,200 @@ fn dabs(state: State<'_, Shared>, dabs: Vec<DabRequest>) -> Result<Vec<[i32; 2]>
                 target: d.target,
                 seed: d.seed,
             };
-            changed.extend(p.apply_dab(&dab).map_err(|e| e.to_string())?);
+            changed.extend(p.apply_shaped_dab(&dab, shape).map_err(|e| e.to_string())?);
         }
         Ok(changed.into_iter().map(|(x, z)| [x, z]).collect())
     })
+}
+
+/// The side of the brush pictures sent to the window, in pixels.
+const THUMB: usize = 48;
+
+#[derive(Serialize)]
+struct BrushItem {
+    id: String,
+    name: String,
+    /// "round", "square" or "picture".
+    kind: &'static str,
+    /// Added from a PNG, so it can be removed.
+    removable: bool,
+    /// THUMB x THUMB grey pixels, unturned, with the current fade for round and square.
+    thumb: Vec<u8>,
+}
+
+fn shape_of(session: &Session, id: &str) -> Option<Outline> {
+    match id {
+        "round" => Some(Outline::Round),
+        "square" => Some(Outline::Square),
+        _ => session
+            .pictures
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| Outline::Picture(p.mask.clone())),
+    }
+}
+
+fn brush_items(session: &Session) -> Vec<BrushItem> {
+    let fade = session.shape.fade;
+    let thumb = |outline: Outline| {
+        Shape {
+            outline,
+            fade,
+            angle: 0.0,
+        }
+        .thumbnail(THUMB)
+    };
+    let mut items = vec![
+        BrushItem {
+            id: "round".into(),
+            name: "Round".into(),
+            kind: "round",
+            removable: false,
+            thumb: thumb(Outline::Round),
+        },
+        BrushItem {
+            id: "square".into(),
+            name: "Square".into(),
+            kind: "square",
+            removable: false,
+            thumb: thumb(Outline::Square),
+        },
+    ];
+    for p in &session.pictures {
+        items.push(BrushItem {
+            id: p.id.clone(),
+            name: p.mask.name.clone(),
+            kind: "picture",
+            removable: p.file.is_some(),
+            thumb: thumb(Outline::Picture(p.mask.clone())),
+        });
+    }
+    items
+}
+
+#[tauri::command]
+fn brushes(state: State<'_, Shared>) -> Vec<BrushItem> {
+    brush_items(&lock(&state))
+}
+
+/// Picks the brush every tool paints with.
+#[tauri::command]
+fn set_brush(state: State<'_, Shared>, id: String, fade: Fade, angle: f32) -> Result<(), String> {
+    let mut session = lock(&state);
+    let outline = shape_of(&session, &id).ok_or("that brush is gone")?;
+    session.shape = Shape {
+        outline,
+        fade,
+        angle: angle.rem_euclid(360.0),
+    };
+    Ok(())
+}
+
+/// Adds a PNG as a picture brush, keeping a copy so it is there next time. Returns its id.
+#[tauri::command]
+async fn add_brush(state: State<'_, Shared>, path: String) -> Result<String, String> {
+    let shared = state.inner().clone();
+    background(move || {
+        let path = PathBuf::from(path);
+        let mask = Mask::load_png(&path).map_err(|e| e.to_string())?;
+        let dir = lock(&shared).brush_dir.clone();
+        let file = match dir {
+            Some(dir) => {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let stem = sanitize(&mask.name);
+                let mut target = dir.join(format!("{stem}.png"));
+                let mut n = 2;
+                while target.exists() {
+                    target = dir.join(format!("{stem} {n}.png"));
+                    n += 1;
+                }
+                std::fs::copy(&path, &target).map_err(|e| e.to_string())?;
+                Some(target)
+            }
+            None => None,
+        };
+        let id = format!(
+            "file:{}",
+            file.as_ref()
+                .and_then(|f| f.file_name())
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| mask.name.clone())
+        );
+        let mut session = lock(&shared);
+        session.pictures.retain(|p| p.id != id);
+        session.pictures.push(Picture {
+            id: id.clone(),
+            mask: Arc::new(mask),
+            file,
+        });
+        Ok(id)
+    })
+    .await
+}
+
+/// Removes a brush added from a PNG, and its copy.
+#[tauri::command]
+fn remove_brush(state: State<'_, Shared>, id: String) -> Result<(), String> {
+    let mut session = lock(&state);
+    let Some(i) = session.pictures.iter().position(|p| p.id == id) else {
+        return Ok(());
+    };
+    let Some(file) = session.pictures[i].file.clone() else {
+        return Err("the brushes that come with the app can't be removed".into());
+    };
+    std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+    let removed = session.pictures.remove(i);
+    if matches!(&session.shape.outline, Outline::Picture(m) if Arc::ptr_eq(m, &removed.mask)) {
+        session.shape.outline = Outline::Round;
+    }
+    Ok(())
+}
+
+/// A file name made from a brush's name: letters, digits, spaces, - and _ only.
+fn sanitize(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .take(60)
+        .collect();
+    let s = s.trim().to_string();
+    if s.is_empty() { "Brush".into() } else { s }
+}
+
+/// The built-in picture brushes, then the PNGs kept in `dir`, by name.
+fn load_pictures(dir: Option<&std::path::Path>) -> Vec<Picture> {
+    let mut pictures: Vec<Picture> = project::shape::built_in()
+        .into_iter()
+        .map(|m| Picture {
+            id: format!("builtin:{}", m.name),
+            mask: Arc::new(m),
+            file: None,
+        })
+        .collect();
+    let Some(dir) = dir else { return pictures };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return pictures;
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")))
+        .collect();
+    files.sort();
+    for file in files {
+        match Mask::load_png(&file) {
+            Ok(mask) => pictures.push(Picture {
+                id: format!(
+                    "file:{}",
+                    file.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                mask: Arc::new(mask),
+                file: Some(file),
+            }),
+            Err(e) => eprintln!("skipping brush {}: {e}", file.display()),
+        }
+    }
+    pictures
 }
 
 #[tauri::command]
@@ -590,9 +807,20 @@ pub fn run() {
             Err(e) => eprintln!("couldn't open {}: {e}", path.display()),
         }
     }
+    let shared: Shared = Arc::new(Mutex::new(session));
+    let for_setup = shared.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Arc::new(Mutex::new(session)))
+        .manage(shared)
+        .setup(move |app| {
+            use tauri::Manager;
+            let dir = app.path().app_data_dir().ok().map(|d| d.join("brushes"));
+            let pictures = load_pictures(dir.as_deref());
+            let mut session = lock(&for_setup);
+            session.pictures = pictures;
+            session.brush_dir = dir;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             info,
             heightmap_info,
@@ -611,6 +839,10 @@ pub fn run() {
             begin_stroke,
             dabs,
             paint_dabs,
+            brushes,
+            set_brush,
+            add_brush,
+            remove_brush,
             end_stroke,
             undo,
             redo,

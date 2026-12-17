@@ -87,6 +87,23 @@ main.with-3d { grid-template-columns: 220px 1fr 1fr; }
 .swatches button.active { border-color: var(--accent); background: var(--panel); }
 .swatches i { width: 14px; height: 14px; border-radius: 3px; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.25); }
 #paint-panel[hidden] { display: none; }
+.brushes {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 6px;
+  max-height: 160px; overflow-y: auto; padding: 2px;
+}
+.brushes button {
+  padding: 0; aspect-ratio: 1; border: 2px solid transparent; border-radius: 5px;
+  background: #111; overflow: hidden; line-height: 0;
+}
+.brushes button:hover { border-color: var(--border); }
+.brushes button.active { border-color: var(--accent); }
+.brushes canvas { width: 100%; height: 100%; display: block; }
+.brush-actions { display: flex; gap: 6px; margin-bottom: 8px; }
+.brush-actions button { flex: 1; }
+.brush-actions button[hidden] { display: none; }
+.row-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; color: var(--muted); }
+.row-field[hidden] { display: none; }
+.row-field select { flex: 1; max-width: 130px; }
 .slider span { display: flex; justify-content: space-between; color: var(--muted); }
 .slider input { width: 100%; accent-color: var(--accent); }
 .hint { color: var(--muted); font-size: 12px; line-height: 1.45; }

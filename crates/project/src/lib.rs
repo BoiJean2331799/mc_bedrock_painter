@@ -13,6 +13,7 @@ pub mod brush;
 pub mod paint;
 pub mod preview;
 pub mod render;
+pub mod shape;
 pub mod tile;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -28,6 +29,7 @@ use terrain::{Grid, Heightmap, Report};
 
 pub use brush::{Dab, Tool};
 pub use paint::{Paint, PaintDab};
+pub use shape::{Fade, Mask, Outline, Shape};
 pub use tile::{LayerId, TILE, Tile};
 
 /// What `project.json` says it is.

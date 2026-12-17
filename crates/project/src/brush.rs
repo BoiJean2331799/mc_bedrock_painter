@@ -1,7 +1,8 @@
-//! Brushes: each mouse position along a stroke is a dab that changes the heights in a
-//! circle. Changes are strongest in the middle and fade to nothing at the edge.
+//! Brushes: each mouse position along a stroke is a dab that changes the heights under the
+//! brush. How much each column changes comes from the brush [`Shape`]: by default a circle,
+//! strongest in the middle and fading to nothing at the edge.
 
-use crate::{Project, Result};
+use crate::{Project, Result, Shape};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -72,11 +73,17 @@ impl Project {
     /// Applies one dab and returns the tiles it changed. Columns without ground are left
     /// alone; brushes shape ground, they don't make it.
     pub fn apply_dab(&mut self, dab: &Dab) -> Result<Vec<(i32, i32)>> {
+        self.apply_shaped_dab(dab, &Shape::default())
+    }
+
+    /// Applies one dab with a brush shape (round, square or a picture).
+    pub fn apply_shaped_dab(&mut self, dab: &Dab, shape: &Shape) -> Result<Vec<(i32, i32)>> {
         let r = dab.radius.max(0.5);
-        let x0 = (dab.x - r).floor() as i32;
-        let z0 = (dab.z - r).floor() as i32;
-        let x1 = (dab.x + r).ceil() as i32;
-        let z1 = (dab.z + r).ceil() as i32;
+        let reach = shape.reach(r);
+        let x0 = (dab.x - reach).floor() as i32;
+        let z0 = (dab.z - reach).floor() as i32;
+        let x1 = (dab.x + reach).ceil() as i32;
+        let z1 = (dab.z + reach).ceil() as i32;
         // Smoothing averages a square `kr` columns each way, so it reads that far past the edge.
         let kr = if dab.tool == Tool::Smooth {
             smooth_reach(r)
@@ -116,9 +123,7 @@ impl Project {
         for z in z0..=z1 {
             for x in x0..=x1 {
                 let Some(current) = at(x, z) else { continue };
-                let d =
-                    ((x as f32 + 0.5 - dab.x).powi(2) + (z as f32 + 0.5 - dab.z).powi(2)).sqrt();
-                let weight = falloff(d, r);
+                let weight = shape.weight(x as f32 + 0.5 - dab.x, z as f32 + 0.5 - dab.z, r);
                 if weight <= 0.0 {
                     continue;
                 }

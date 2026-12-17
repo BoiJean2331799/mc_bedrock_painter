@@ -1,7 +1,20 @@
 // The window: toolbar, brush panel, map, status bar and the New and Export dialogs.
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, errorText, type Dab, type Info, type Mode, type PaintDab, type Palettes, type PaintTool, type Tool } from "./api";
+import {
+  api,
+  BRUSH_THUMB,
+  errorText,
+  type BrushItem,
+  type Dab,
+  type Fade,
+  type Info,
+  type Mode,
+  type PaintDab,
+  type Palettes,
+  type PaintTool,
+  type Tool,
+} from "./api";
 import { MapView, clamp } from "./map";
 import type { View3D } from "./view3d";
 
@@ -150,6 +163,120 @@ radiusInput.addEventListener("input", () => setRadius(radius()));
 strengthInput.addEventListener("input", () => {
   $("strength-out").textContent = strengthInput.value;
 });
+
+// Brush shapes: round, square, or a greyscale picture. Every tool paints with the one picked.
+let brushList: BrushItem[] = [];
+let brushId = "round";
+const fadeSelect = $<HTMLSelectElement>("fade");
+const angleInput = $<HTMLInputElement>("angle");
+
+/** A canvas of a brush's 48 x 48 grey picture, as grey (for the list) or as white with the
+ * grey as its see-through amount (to lay over the map). */
+function brushCanvas(item: BrushItem, overlay: boolean) {
+  const c = document.createElement("canvas");
+  c.width = c.height = BRUSH_THUMB;
+  const ctx = c.getContext("2d")!;
+  const img = ctx.createImageData(BRUSH_THUMB, BRUSH_THUMB);
+  item.thumb.forEach((v, i) => {
+    img.data.set(overlay ? [255, 255, 255, v] : [v, v, v, 255], i * 4);
+  });
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+function showBrushes() {
+  const box = $("brushes");
+  box.replaceChildren();
+  for (const item of brushList) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.title = item.name;
+    b.setAttribute("aria-label", item.name);
+    b.classList.toggle("active", item.id === brushId);
+    b.append(brushCanvas(item, false));
+    b.addEventListener("click", () => void pickBrush(item.id));
+    box.append(b);
+  }
+  box.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  const current = brushList.find((b) => b.id === brushId);
+  $("remove-brush").hidden = !current?.removable;
+  // Pictures fade the way they are drawn; round and square ones take an edge.
+  $("fade-wrap").hidden = current?.kind === "picture";
+  map.brushShape = {
+    kind: current?.kind ?? "round",
+    angle: Number(angleInput.value),
+    picture: current?.kind === "picture" ? brushCanvas(current, true) : null,
+  };
+  map.redraw();
+}
+
+async function loadBrushes() {
+  brushList = await api.brushes();
+  if (!brushList.some((b) => b.id === brushId)) brushId = "round";
+  showBrushes();
+}
+
+async function applyBrush() {
+  $("angle-out").textContent = `${angleInput.value}°`;
+  try {
+    await api.setBrush(brushId, fadeSelect.value as Fade, Number(angleInput.value));
+  } catch (e) {
+    // The brush is gone (removed); go back to the round one.
+    console.warn(errorText(e));
+    brushId = "round";
+    await api.setBrush(brushId, fadeSelect.value as Fade, Number(angleInput.value));
+  }
+  showBrushes();
+}
+
+async function pickBrush(id: string) {
+  brushId = id;
+  await applyBrush();
+}
+
+function turnBrush(by: number) {
+  angleInput.value = String((((Number(angleInput.value) + by) % 360) + 360) % 360);
+  void applyBrush();
+}
+
+fadeSelect.addEventListener("change", async () => {
+  await applyBrush();
+  // The round and square pictures change with the edge.
+  await loadBrushes();
+});
+angleInput.addEventListener("input", () => void applyBrush());
+$("add-brush").addEventListener("click", async () => {
+  const path = await open({
+    title: "Add a brush from a greyscale PNG",
+    filters: [{ name: "PNG picture", extensions: ["png"] }],
+  });
+  if (typeof path !== "string") return;
+  try {
+    brushId = await api.addBrush(path);
+    await loadBrushes();
+    await applyBrush();
+  } catch (e) {
+    await message(errorText(e), { title: "Couldn't add that brush", kind: "error" });
+  }
+});
+$("remove-brush").addEventListener("click", async () => {
+  const current = brushList.find((b) => b.id === brushId);
+  if (!current?.removable) return;
+  const yes = await ask(`Remove the brush “${current.name}”? This deletes the app's copy of the picture, not your PNG file.`, {
+    title: "Remove brush",
+    kind: "warning",
+  });
+  if (!yes) return;
+  try {
+    await api.removeBrush(current.id);
+  } catch (e) {
+    await message(errorText(e), { title: "Couldn't remove that brush", kind: "error" });
+  }
+  brushId = "round";
+  await loadBrushes();
+  await applyBrush();
+});
+void loadBrushes();
 
 /** The dab strength the Rust side expects for the current tool. */
 function dabStrength(): number {
@@ -705,6 +832,10 @@ window.addEventListener("keydown", (e) => {
     setTool((["raise", "lower", "smooth", "flatten", "noise", "ground", "biome", "trees"] as Tool[])[Number(e.key) - 1]);
   } else if (k === "x") {
     eraseBox.checked = !eraseBox.checked;
+  } else if (e.key === ",") {
+    turnBrush(-15);
+  } else if (e.key === ".") {
+    turnBrush(15);
   } else if (e.key === "+" || e.key === "=") {
     map.zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1.5);
     showZoom();

@@ -54,12 +54,32 @@
           <span>Strength <output id="strength-out">30</output></span>
           <input id="strength" type="range" min="1" max="100" value="30" />
         </label>
+        <h2>Brush shape</h2>
+        <div class="brushes" id="brushes" role="listbox" aria-label="Brush shape"></div>
+        <div class="brush-actions">
+          <button id="add-brush" title="Use a greyscale PNG as a brush: white paints fully, black not at all">Add PNG…</button>
+          <button id="remove-brush" hidden>Remove</button>
+        </div>
+        <label class="row-field" id="fade-wrap">
+          <span>Edge</span>
+          <select id="fade">
+            <option value="smooth">Smooth</option>
+            <option value="linear">Straight</option>
+            <option value="hard">Hard</option>
+            <option value="dome">Dome</option>
+            <option value="spike">Spike</option>
+          </select>
+        </label>
+        <label class="slider">
+          <span>Turn <output id="angle-out">0°</output></span>
+          <input id="angle" type="range" min="0" max="345" step="15" value="0" />
+        </label>
         <p class="hint" id="tool-hint"></p>
         <label class="check"><input type="checkbox" id="show-biomes" /> Show painted biomes on the map</label>
         <h2>Moving around</h2>
         <p class="hint">
           Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to
-          move. Press [ and ] to change the brush size.
+          move. Press [ and ] to change the brush size, and , and . to turn it.
         </p>
       </aside>
 

@@ -84,6 +84,7 @@ const TOOL_NAMES: Record<Tool, string> = {
   ground: "Paint ground",
   biome: "Paint biome",
   trees: "Paint trees",
+  scatter: "Scatter",
   caves: "Paint caves",
   structure: "Structures",
 };
@@ -96,7 +97,10 @@ const TOOL_HINTS: Record<Tool, string> = {
   erode: "Rain carves gullies under the brush and leaves what it washes off lower down. Hold to carve deeper.",
   ground: "Paints the top blocks. Pick a type above; the soil under it changes too.",
   biome: "Paints the biome, which sets grass and water colours, weather and which animals spawn.",
-  trees: "Each stroke adds more. Dark dots on the map are the exact trees the world gets.",
+  trees: "Each stroke adds more, up to the density. Dark dots on the map are the exact trees the world gets.",
+  scatter:
+    "Each stroke adds more, up to the density. Stones, boulders, logs and bushes sit on the ground; " +
+    "patches replace its top. Dots on the map are the exact objects the world gets.",
   caves:
     "Each stroke adds more. Caves, caverns and chasms are carved under the ground when you export; " +
     "overhangs leave a roof over a hollow, so paint them at the foot or edge of a cliff. Striped areas on the map have caves.",
@@ -104,12 +108,12 @@ const TOOL_HINTS: Record<Tool, string> = {
     "Click the map to place the picked structure. Click one to pick it, drag to move it. " +
     "Press , and . to turn it, M to mirror it, Delete to take it off.",
 };
-const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees", "caves"];
+const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees", "scatter", "caves"];
 const isPaint = (t: Tool): t is PaintTool => (PAINT_TOOLS as Tool[]).includes(t);
 
 // What each paint tool puts down: a 1-based ground type or biome, or a tree or plant id.
 let palettes: Palettes | null = null;
-const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0, caves: 0 };
+const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0, scatter: 8, caves: 0 };
 const eraseBox = $<HTMLInputElement>("erase");
 const showBiomes = $<HTMLInputElement>("show-biomes");
 
@@ -118,7 +122,7 @@ function swatchList(t: PaintTool) {
   if (t === "ground") return palettes.terrains.map((s, i) => ({ ...s, value: i + 1 }));
   if (t === "biome") return palettes.biomes.map((s, i) => ({ ...s, value: i + 1 }));
   if (t === "caves") return palettes.caves.map((s) => ({ ...s, value: s.id }));
-  return palettes.features.map((s) => ({ ...s, value: s.id }));
+  return palettes.features.filter((s) => s.scatter === (t === "scatter")).map((s) => ({ ...s, value: s.id }));
 }
 
 function showSwatches() {
@@ -167,6 +171,7 @@ void reloadPalettes();
 let tool: Tool = "raise";
 const radiusInput = $<HTMLInputElement>("radius");
 const strengthInput = $<HTMLInputElement>("strength");
+const densityInput = $<HTMLInputElement>("density");
 
 function setTool(t: Tool) {
   tool = t;
@@ -184,6 +189,7 @@ function setTool(t: Tool) {
   } else layer.ghost = null;
   // Ground types and biomes are painted fully inside the brush; strength is for the rest.
   $("strength-wrap").hidden = t === "ground" || t === "biome";
+  $("density-wrap").hidden = t !== "trees" && t !== "scatter" && t !== "caves";
   showSwatches();
   updateBiomeView();
 }
@@ -203,6 +209,9 @@ function setRadius(r: number) {
 radiusInput.addEventListener("input", () => setRadius(radius()));
 strengthInput.addEventListener("input", () => {
   $("strength-out").textContent = strengthInput.value;
+});
+densityInput.addEventListener("input", () => {
+  $("density-out").textContent = `${densityInput.value}%`;
 });
 
 // Brush shapes: round, square, or a greyscale picture. Every tool paints with the one picked.
@@ -331,6 +340,7 @@ function dabStrength(): number {
     case "smooth":
     case "erode":
     case "trees":
+    case "scatter":
     case "caves":
       return s; // share of the way to the average, rain, or full density
     default:
@@ -650,6 +660,7 @@ exportForm.addEventListener("submit", async (e) => {
       (report.trees || report.plants
         ? `${report.trees.toLocaleString()} trees and ${report.plants.toLocaleString()} plants.\n`
         : "") +
+      (report.scattered ? `${report.scattered.toLocaleString()} scattered objects.\n` : "") +
       (report.structures
         ? `${report.structures.toLocaleString()} structure${report.structures === 1 ? "" : "s"} placed.\n`
         : "") +
@@ -1323,6 +1334,7 @@ function addDab(x: number, z: number) {
       z,
       radius: radius(),
       strength: dabStrength(),
+      density: Number(densityInput.value) / 100,
       erase: eraseBox.checked,
     });
   } else {
@@ -1536,6 +1548,8 @@ window.addEventListener("keydown", (e) => {
     setTool("structure");
   } else if (k === "c" && !e.ctrlKey && !e.metaKey) {
     setTool("caves");
+  } else if (k === "s") {
+    setTool("scatter");
   } else if (tool === "structure" && e.key === ",") {
     void turnStructure(-1);
   } else if (tool === "structure" && e.key === ".") {

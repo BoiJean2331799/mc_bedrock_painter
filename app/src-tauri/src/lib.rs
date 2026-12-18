@@ -376,6 +376,8 @@ struct FeatureSwatch {
     id: u8,
     name: &'static str,
     colour: [u8; 3],
+    /// Painted with the Scatter tool (stones, boulders, logs...) rather than Trees.
+    scatter: bool,
 }
 
 /// The paint lists. Ground types from the open project's add-ons come after the built-in
@@ -418,6 +420,7 @@ fn palettes(state: State<'_, Shared>) -> Palettes {
                 id: f as u8,
                 name: f.name(),
                 colour: f.colour(),
+                scatter: f.is_scatter(),
             })
             .collect(),
         caves: Cave::ALL
@@ -427,6 +430,7 @@ fn palettes(state: State<'_, Shared>) -> Palettes {
                 id: i as u8,
                 name: c.name(),
                 colour: c.colour(),
+                scatter: false,
             })
             .collect(),
         painted_code: project::preview::PAINTED,
@@ -475,7 +479,14 @@ struct PaintRequest {
     z: f32,
     radius: f32,
     strength: f32,
+    /// For trees, plants, scattered objects and caves: how thick the paint gets, 0 to 1.
+    #[serde(default = "full")]
+    density: f32,
     erase: bool,
+}
+
+fn full() -> f32 {
+    1.0
 }
 
 /// Applies paint dabs and returns the tiles that changed.
@@ -505,6 +516,7 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
                 z: d.z,
                 radius: d.radius.clamp(0.5, 256.0),
                 strength: d.strength.clamp(0.0, 1.0),
+                density: d.density.clamp(0.0, 1.0),
                 erase: d.erase,
             };
             changed.extend(
@@ -1117,6 +1129,7 @@ struct ExportReport {
     snow: usize,
     trees: usize,
     plants: usize,
+    scattered: usize,
     structures: usize,
     packs: usize,
     cave_blocks: usize,
@@ -1184,6 +1197,7 @@ async fn export_world(
             snow: report.percent(report.snow),
             trees: report.trees,
             plants: report.plants,
+            scattered: report.scattered,
             structures: report.structures,
             packs: report.packs,
             cave_blocks: report.cave_blocks,

@@ -12,10 +12,11 @@ export type Tool =
   | "ground"
   | "biome"
   | "trees"
+  | "scatter"
   | "caves"
   | "structure";
 /** Tools that paint a layer instead of shaping the ground. */
-export type PaintTool = "ground" | "biome" | "trees" | "caves";
+export type PaintTool = "ground" | "biome" | "trees" | "scatter" | "caves";
 
 /** How painted caves are carved (see terrain::caves::CaveSettings). */
 export interface Caves {
@@ -107,6 +108,8 @@ export interface PaintDab {
   z: number;
   radius: number;
   strength: number;
+  /** For trees, scattered objects and caves: the most a stroke builds up to, 0 to 1. */
+  density: number;
   erase: boolean;
 }
 
@@ -132,7 +135,7 @@ export interface Swatch {
 export interface Palettes {
   terrains: Swatch[];
   biomes: Swatch[];
-  features: (Swatch & { id: number })[];
+  features: (Swatch & { id: number; scatter: boolean })[];
   caves: (Swatch & { id: number })[];
   /** Ground codes from `surface` at or above this are painted ground types. */
   painted_code: number;
@@ -159,6 +162,7 @@ export interface ExportReport {
   snow: number;
   trees: number;
   plants: number;
+  scattered: number;
   structures: number;
   packs: number;
   cave_blocks: number;

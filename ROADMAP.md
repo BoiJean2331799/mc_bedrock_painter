@@ -93,12 +93,15 @@ Ideas suggested while building, worked on after the phases above.
   hand. (Suggested Dec 17, 2026) **Done with task 35:** Caves, Caverns, Chasms and Overhangs
   layers, cave settings, lava, under-the-whole-map amounts. Water in caves and showing caves in
   the 3D view are still to do.
-- Density control and scattered objects: a Density setting for the Trees tool (and any layer
+- **Done Dec 18, 2026.** Density control and scattered objects: a Density setting for the Trees tool (and any layer
   painted the same way), so a stroke paints up to the amount you pick (sparse woods, thick
   forest) instead of always building up to full, and a higher top end for jungles. Plus a
   Scatter tool that sprinkles small objects with the same density brush: stones and boulders
   of a few sizes, moss or cobblestone patches, fallen logs, bushes, and later any custom
   structure from phase 8 (random turn, set on the ground the same way). (Suggested Dec 17, 2026)
+  **Done:** Density slider for Trees, Scatter and Caves; jungles go twice as thick; Scatter tool
+  (key S) with stones, boulders, fallen logs, bushes, moss patches and rocky patches. Custom
+  structures in Scatter, and showing scattered objects in the 3D view, are still to do.
 - Custom add-on blocks: use blocks from the user's own add-ons, not only vanilla ones. Keep them
   when a structure that holds them is imported and placed, and offer them in the Ground tool
   and later the Scatter tool, with their own colours on the map and in the 3D view. The block

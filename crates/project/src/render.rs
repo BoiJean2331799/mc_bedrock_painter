@@ -107,9 +107,29 @@ impl Project {
                 caves.push((c, v));
             }
         }
+        // Scattered objects tint the ground by how thickly they are painted; close up, the
+        // columns where an export puts one show in its colour.
+        let mut scatter = vec![None::<(Feature, u8, bool)>; size * size];
+        for f in Feature::SCATTER {
+            let Some(id) = self.layer_id(f.name()) else {
+                continue;
+            };
+            for pz in 0..size {
+                for px in 0..size {
+                    let (x, z) = (bx + px as i32 * step, bz + pz as i32 * step);
+                    let d = self.layer(x, z, id)?;
+                    let j = pz * size + px;
+                    if d == 0 || scatter[j].is_some_and(|(_, best, _)| best >= d) {
+                        continue;
+                    }
+                    let exact = lod == 0 && terrain::paint::scatter_at(f, x, z, d);
+                    scatter[j] = Some((f, d, exact));
+                }
+            }
+        }
         let tree_layers: Vec<(Feature, LayerId)> = Feature::ALL
             .into_iter()
-            .filter(|&f| f != Feature::Plants)
+            .filter(|f| f.is_tree())
             .filter_map(|f| self.layer_id(f.name()).map(|id| (f, id)))
             .collect();
         // Close up, each tree an export grows shows as a crown; further out, tree layers
@@ -196,6 +216,10 @@ impl Project {
                         Feature::Plants.colour().map(f32::from),
                         p as f32 / 255.0 * 0.35,
                     );
+                }
+                if let Some((f, d, exact)) = scatter[j].filter(|_| h >= sea) {
+                    let own = f.colour().map(f32::from);
+                    c = lerp(c, own, if exact { 0.9 } else { d as f32 / 255.0 * 0.4 });
                 }
                 if let Some((f, flag)) = crowns[j]
                     && h >= sea
@@ -294,6 +318,7 @@ mod tests {
             z: 64.0,
             radius: 20.0,
             strength: 1.0,
+            density: 1.0,
             erase: false,
         };
         p.apply_paint_dab(&dab(Paint::Terrain(8), 30.0)).unwrap();

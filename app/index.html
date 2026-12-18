@@ -43,6 +43,7 @@
           <button data-tool="ground" title="Paint ground types such as sand or stone (6)">Ground</button>
           <button data-tool="biome" title="Paint biomes (7)">Biome</button>
           <button data-tool="trees" title="Paint trees, grass and flowers (8)">Trees</button>
+          <button data-tool="scatter" title="Scatter stones, boulders, fallen logs, bushes and patches (S)">Scatter</button>
           <button data-tool="caves" title="Paint caves, caverns, chasms and overhangs (C)">Caves</button>
         </div>
         <div id="paint-panel" hidden>
@@ -101,6 +102,10 @@
         <label class="slider" id="strength-wrap">
           <span>Strength <output id="strength-out">30</output></span>
           <input id="strength" type="range" min="1" max="100" value="30" />
+        </label>
+        <label class="slider" id="density-wrap" title="The most a stroke builds up to. Painting over thicker areas thins them to this.">
+          <span>Density <output id="density-out">100%</output></span>
+          <input id="density" type="range" min="1" max="100" value="100" />
         </label>
         <h2>Brush shape</h2>
         <div class="brushes" id="brushes" role="listbox" aria-label="Brush shape"></div>

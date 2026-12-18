@@ -43,6 +43,11 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      animals spawn. Tick **Show painted biomes on the map** to see them.
    - **Trees** paints oak, birch, spruce, jungle, acacia, dark oak or cherry trees, or grass and
      flowers. Each stroke adds more; the dots on the map are the exact trees the world gets.
+   - **Scatter** (or S) sprinkles stones, boulders, fallen logs and bushes on the ground, and
+     moss or rocky patches that replace its top. Each object sits on the ground where it lands,
+     and the dots on the map are the exact objects the world gets.
+   - **Density**, for Trees, Scatter and Caves, is the most a stroke builds up to: 30% gives a
+     sparse wood, 100% a thick forest. Painting over a thicker area thins it to the density.
    - **Caves** (or C) paints caves under the ground: **Caves** are winding tunnels,
      **Caverns** big open rooms, **Chasms** deep cracks that open at the surface, and
      **Overhangs** hollow out the ground under a thin roof, for cliffs and ledges. Each stroke
@@ -108,7 +113,7 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 | Ctrl/Cmd + N, O, E | New, open, export |
 | 1 to 5 | Raise, lower, smooth, flatten, noise |
 | 6, 7, 8, 9, 0 | Ground, biome, trees, erode, structures |
-| C | Caves |
+| C, S | Caves, scatter |
 | R | Erode a whole area |
 | X | Erase on or off |
 | [ and ] | Smaller or bigger brush |

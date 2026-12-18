@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use crate::caves::{Amounts, Cave, CaveSettings, Fill};
 use crate::heightmap::Heightmap;
-use crate::paint::{self, BIOMES, Feature, TERRAINS, TREE_REACH};
+use crate::paint::{self, BIOMES, Feature, SCATTER_REACH, TERRAINS, TREE_REACH};
 use crate::surface::{Ground, Palette, Rules, SOIL_DEPTH, build_column};
 
 /// How a heightmap becomes terrain.
@@ -126,6 +126,8 @@ pub struct Report {
     pub painted: usize,
     pub trees: usize,
     pub plants: usize,
+    /// Scattered objects: stones, boulders, fallen logs, bushes and patches.
+    pub scattered: usize,
     pub lowest: i32,
     pub highest: i32,
     pub snow_line: i32,
@@ -163,6 +165,7 @@ impl Report {
         self.painted += other.painted;
         self.trees += other.trees;
         self.plants += other.plants;
+        self.scattered += other.scattered;
         self.cave_blocks += other.cave_blocks;
         self.lava_blocks += other.lava_blocks;
         self
@@ -513,10 +516,12 @@ fn build(
     let painted = paint::Blocks::register(&mut world);
     let custom: Vec<u16> = grid.custom_tops.iter().map(|b| world.id(b)).collect();
     let terrain_at = |px: i32, pz: i32| Grid::value(&grid.terrain, grid.index(px, pz));
-    let trees: Vec<&(Feature, Vec<u8>)> = grid
+    let trees: Vec<&(Feature, Vec<u8>)> =
+        grid.features.iter().filter(|(f, _)| f.is_tree()).collect();
+    let scattered: Vec<&(Feature, Vec<u8>)> = grid
         .features
         .iter()
-        .filter(|(f, _)| *f != Feature::Plants)
+        .filter(|(f, _)| f.is_scatter())
         .collect();
     let plants = grid
         .features
@@ -709,6 +714,86 @@ fn build(
                 }
             }
 
+            // Scattered objects: like trees, every one that can reach this chunk, in the same
+            // order everywhere. They only go into air (and, for patches, the top ground
+            // block), so they never cut into a tree or each other.
+            for wz in bz - SCATTER_REACH..bz + 16 + SCATTER_REACH {
+                for wx in bx - SCATTER_REACH..bx + 16 + SCATTER_REACH {
+                    let (px, pz) = (wx - x0, wz - z0);
+                    let i = grid.index(px, pz);
+                    for (feature, density) in &scattered {
+                        if !paint::scatter_at(*feature, wx, wz, Grid::value(density, i)) {
+                            continue;
+                        }
+                        let Some((top, _)) = ground_at(px, pz) else {
+                            continue;
+                        };
+                        if top < settings.sea_level || opened(px, pz, top) {
+                            continue;
+                        }
+                        let lying = *feature == Feature::FallenLogs;
+                        let mut placed = false;
+                        for piece in paint::scatter_shape(*feature, wx, wz) {
+                            let (x, z) = (wx + piece.dx, wz + piece.dz);
+                            if !in_chunk(x, z) {
+                                continue;
+                            }
+                            let Some((own, _)) = ground_at(x - x0, z - z0) else {
+                                continue;
+                            };
+                            // Nothing goes under water or on a column opened by a cave.
+                            if own < settings.sea_level || opened(x - x0, z - z0, own) {
+                                continue;
+                            }
+                            let (lx, lz) = ((x - bx) as usize, (z - bz) as usize);
+                            let block = painted.stuff(piece.block);
+                            if piece.dy == 0 {
+                                // A patch takes the place of the ground's own top block.
+                                if chunk.get(lx, own, lz) != 0 {
+                                    chunk.set(lx, own, lz, block);
+                                    placed = true;
+                                }
+                                continue;
+                            }
+                            // A patch's moss carpet sits on its own column's ground.
+                            let base = if piece.block == paint::Stuff::MossCarpet && !lying {
+                                own
+                            } else {
+                                top
+                            };
+                            // A log only lies where the ground is level with its middle.
+                            if lying && own != top {
+                                continue;
+                            }
+                            let y = base + piece.dy;
+                            // Pieces come bottom up, so one with nothing under it would
+                            // float: it is left out.
+                            if chunk.get(lx, y, lz) != 0
+                                || (piece.dy >= 2 && chunk.get(lx, y - 1, lz) == 0)
+                            {
+                                continue;
+                            }
+                            chunk.set(lx, y, lz, block);
+                            placed = true;
+                            // Where the ground drops away under a stone, the stone goes on
+                            // down to it, so nothing floats.
+                            if piece.dy == 1 && !lying {
+                                for y in (own + 1).max(settings.sea_level)..y {
+                                    if chunk.get(lx, y, lz) == 0 {
+                                        chunk.set(lx, y, lz, block);
+                                    }
+                                }
+                            }
+                        }
+                        if placed && in_chunk(wx, wz) {
+                            report.scattered += 1;
+                        }
+                        // One object per column, the first kind in the list.
+                        break;
+                    }
+                }
+            }
+
             // Plants, on grassy dry columns where nothing stands yet.
             if let Some(density) = plants {
                 for lz in 0..16 {
@@ -725,6 +810,13 @@ fn build(
                         };
                         let (ux, uz) = (lx as usize, lz as usize);
                         if chunk.get(ux, top + 1, uz) != 0 {
+                            continue;
+                        }
+                        // No grass on a rocky patch.
+                        let under = chunk.get(ux, top, uz);
+                        if under != painted.stuff(paint::Stuff::MossBlock)
+                            && painted.stuff.contains(&under)
+                        {
                             continue;
                         }
                         let (lower, upper) = painted.plant(wx, wz);
@@ -950,6 +1042,63 @@ mod tests {
             }
         }
         assert!(checked > 20);
+    }
+
+    #[test]
+    fn scattered_objects_sit_on_the_ground_and_patches_replace_it() {
+        // A slope rising one block every 4 columns, all of it painted with each kind in a
+        // band of its own.
+        let (w, h) = (96usize, 96usize);
+        let grid = Grid {
+            width: w,
+            height: h,
+            x0: 0,
+            z0: 0,
+            heights: (0..w * h).map(|i| 70 + (i % w) as i32 / 4).collect(),
+            features: Feature::SCATTER
+                .iter()
+                .enumerate()
+                .map(|(k, &f)| {
+                    let band = (0..w * h)
+                        .map(|i| if (i / w) / 16 == k { 255 } else { 0 })
+                        .collect();
+                    (f, band)
+                })
+                .collect(),
+            ..Grid::default()
+        };
+        let (mut world, report) = generate_grid(&grid, &Settings::default()).unwrap();
+        assert!(report.scattered > 40, "{report:?}");
+        let ground = |x: i32| 70 + x / 4;
+        let names = [
+            "cobblestone",
+            "stone",
+            "andesite",
+            "mossy_cobblestone",
+            "moss_block",
+            "gravel",
+        ];
+        let ids: Vec<u16> = names
+            .iter()
+            .map(|n| world.id(&bedrock::Block::new(n)))
+            .collect();
+        let (mut above, mut patched) = (0, 0);
+        for z in 0..h as i32 {
+            for x in 0..w as i32 {
+                let g = ground(x);
+                if ids.contains(&world.get(x, g, z)) && world.get(x, g, z) != ids[1] {
+                    patched += 1;
+                }
+                for y in g + 1..g + 6 {
+                    let b = world.get(x, y, z);
+                    if b != 0 && ids[..4].contains(&b) {
+                        above += 1;
+                        assert_ne!(world.get(x, y - 1, z), 0, "rock floating at {x} {y} {z}");
+                    }
+                }
+            }
+        }
+        assert!(above > 50 && patched > 20, "{above} {patched}");
     }
 
     #[test]

@@ -192,6 +192,7 @@ mod tests {
             z: 1.5,
             radius: 1.0,
             strength: 1.0,
+            density: 1.0,
             erase: false,
         })
         .unwrap();

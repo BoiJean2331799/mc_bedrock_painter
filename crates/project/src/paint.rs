@@ -58,9 +58,13 @@ pub struct PaintDab {
     pub x: f32,
     pub z: f32,
     pub radius: f32,
-    /// For trees, plants and caves: how far each dab moves the density towards full (or none when
-    /// erasing), 0 to 1. Ground types and biomes are painted fully inside the brush.
+    /// For trees, plants, scattered objects and caves: how far each dab moves the density
+    /// towards `density` (or none when erasing), 0 to 1. Ground types and biomes are painted
+    /// fully inside the brush.
     pub strength: f32,
+    /// How thick the paint gets, 0 to 1: strokes build up to this and no further, and bring
+    /// down anything painted thicker.
+    pub density: f32,
     /// Take the paint away instead.
     pub erase: bool,
 }
@@ -125,7 +129,11 @@ impl Project {
                         if k <= 0.0 {
                             continue;
                         }
-                        let target = if dab.erase { 0.0 } else { 255.0 };
+                        let target = if dab.erase {
+                            0.0
+                        } else {
+                            (dab.density.clamp(0.0, 1.0) * 255.0).round()
+                        };
                         let c = current as f32;
                         let mut n = (c + (target - c) * k).round();
                         // Always move at least one step, so weak brushes still finish.
@@ -163,7 +171,7 @@ impl Project {
     ) -> Result<Vec<(i32, i32, Feature)>> {
         let kinds: Vec<(Feature, LayerId)> = Feature::ALL
             .into_iter()
-            .filter(|&f| f != Feature::Plants)
+            .filter(|f| f.is_tree())
             .filter_map(|f| self.layer_id(f.name()).map(|id| (f, id)))
             .collect();
         let mut out = Vec::new();
@@ -210,6 +218,7 @@ mod tests {
             z: 0.0,
             radius: 10.0,
             strength: 0.5,
+            density: 1.0,
             erase,
         }
     }
@@ -253,6 +262,26 @@ mod tests {
             p.apply_paint_dab(&dab(oak, true)).unwrap();
         }
         assert_eq!(p.paint_at(0, 0, Feature::Oak.name()).unwrap(), 0);
+    }
+
+    #[test]
+    fn density_caps_what_strokes_build_up_to_and_lowers_thicker_paint() {
+        let mut p = flat();
+        let bushes = Paint::Feature(Feature::Bushes);
+        let mut half = dab(bushes, false);
+        half.density = 0.4;
+        for _ in 0..30 {
+            p.apply_paint_dab(&half).unwrap();
+        }
+        assert_eq!(p.paint_at(0, 0, Feature::Bushes.name()).unwrap(), 102);
+        for _ in 0..30 {
+            p.apply_paint_dab(&dab(bushes, false)).unwrap();
+        }
+        assert_eq!(p.paint_at(0, 0, Feature::Bushes.name()).unwrap(), 255);
+        for _ in 0..30 {
+            p.apply_paint_dab(&half).unwrap();
+        }
+        assert_eq!(p.paint_at(0, 0, Feature::Bushes.name()).unwrap(), 102);
     }
 
     #[test]

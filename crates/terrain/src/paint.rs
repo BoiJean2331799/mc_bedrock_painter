@@ -3,10 +3,11 @@
 //!
 //! - ground type: 0 leaves the surface rules in charge, `n` is [`TERRAINS`]`[n - 1]`;
 //! - biome: 0 leaves the automatic biome, `n` is [`BIOMES`]`[n - 1]`;
-//! - each kind of tree, and plants: how thickly they grow, 0 to 255.
+//! - each kind of tree, plants, and each kind of scattered object (stones, boulders, fallen
+//!   logs, bushes, moss and rocky patches): how thickly they grow, 0 to 255.
 //!
-//! Where trees and plants go depends only on the column and the density, so the map can
-//! show exactly the trees an export will place.
+//! Where trees, plants and scattered objects go depends only on the column and the density,
+//! so the map can show exactly the trees an export will place.
 
 use bedrock::nbt::Tag;
 use bedrock::{Block, World};
@@ -154,10 +155,22 @@ pub enum Feature {
     Cherry,
     /// Grass and flowers.
     Plants,
+    /// Single rocks of cobblestone, stone or andesite.
+    Stones,
+    /// Round piles of stone two to five blocks across, some mossy.
+    Boulders,
+    /// Logs lying on the ground.
+    FallenLogs,
+    /// Small clumps of leaves.
+    Bushes,
+    /// Patches of moss on the ground.
+    MossPatches,
+    /// Patches of cobblestone, gravel and andesite in the ground.
+    RockyPatches,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 8] = [
+    pub const ALL: [Feature; 14] = [
         Feature::Oak,
         Feature::Birch,
         Feature::Spruce,
@@ -166,7 +179,46 @@ impl Feature {
         Feature::DarkOak,
         Feature::Cherry,
         Feature::Plants,
+        Feature::Stones,
+        Feature::Boulders,
+        Feature::FallenLogs,
+        Feature::Bushes,
+        Feature::MossPatches,
+        Feature::RockyPatches,
     ];
+
+    /// The kinds the Scatter tool paints.
+    pub const SCATTER: [Feature; 6] = [
+        Feature::Stones,
+        Feature::Boulders,
+        Feature::FallenLogs,
+        Feature::Bushes,
+        Feature::MossPatches,
+        Feature::RockyPatches,
+    ];
+
+    pub fn is_tree(self) -> bool {
+        (self as u8) < Feature::Plants as u8
+    }
+
+    pub fn is_scatter(self) -> bool {
+        (self as u8) > Feature::Plants as u8
+    }
+
+    /// The share of columns that start one where it is painted at full strength.
+    pub fn chance(self) -> f32 {
+        match self {
+            // Jungles grow thicker than other woods.
+            Feature::Jungle => 0.07,
+            Feature::Plants => PLANT_CHANCE,
+            Feature::Stones => 0.03,
+            Feature::Boulders => 0.006,
+            Feature::FallenLogs => 0.004,
+            Feature::Bushes => 0.03,
+            Feature::MossPatches | Feature::RockyPatches => 0.01,
+            _ => TREE_CHANCE,
+        }
+    }
 
     /// The name shown in the app and used for the layer in project files.
     pub fn name(self) -> &'static str {
@@ -179,6 +231,12 @@ impl Feature {
             Feature::DarkOak => "Dark oak trees",
             Feature::Cherry => "Cherry trees",
             Feature::Plants => "Grass and flowers",
+            Feature::Stones => "Stones",
+            Feature::Boulders => "Boulders",
+            Feature::FallenLogs => "Fallen logs",
+            Feature::Bushes => "Bushes",
+            Feature::MossPatches => "Moss patches",
+            Feature::RockyPatches => "Rocky patches",
         }
     }
 
@@ -197,6 +255,12 @@ impl Feature {
             Feature::DarkOak => [26, 58, 18],
             Feature::Cherry => [240, 170, 210],
             Feature::Plants => [120, 180, 80],
+            Feature::Stones => [128, 128, 128],
+            Feature::Boulders => [104, 104, 110],
+            Feature::FallenLogs => [110, 82, 50],
+            Feature::Bushes => [56, 120, 40],
+            Feature::MossPatches => [90, 120, 45],
+            Feature::RockyPatches => [150, 145, 135],
         }
     }
 
@@ -206,13 +270,15 @@ impl Feature {
 
     fn wood(self) -> &'static str {
         match self {
-            Feature::Oak | Feature::Plants => "oak",
+            Feature::Oak => "oak",
             Feature::Birch => "birch",
             Feature::Spruce => "spruce",
             Feature::Jungle => "jungle",
             Feature::Acacia => "acacia",
             Feature::DarkOak => "dark_oak",
             Feature::Cherry => "cherry",
+            // Plants and scattered objects have no wood of their own.
+            _ => "oak",
         }
     }
 }
@@ -238,8 +304,16 @@ pub fn hash01(x: i32, z: i32, salt: u64) -> f32 {
 
 /// Whether a tree of this kind starts at the column, given how thickly it is painted there.
 pub fn tree_at(feature: Feature, x: i32, z: i32, density: u8) -> bool {
-    density > 0 && hash01(x, z, feature.salt()) < density as f32 / 255.0 * TREE_CHANCE
+    density > 0 && hash01(x, z, feature.salt()) < density as f32 / 255.0 * feature.chance()
 }
+
+/// Whether a scattered object of this kind sits at the column. The same test as for trees.
+pub fn scatter_at(feature: Feature, x: i32, z: i32, density: u8) -> bool {
+    tree_at(feature, x, z, density)
+}
+
+/// How far a scattered object reaches from the column it sits on.
+pub const SCATTER_REACH: i32 = 3;
 
 /// Whether a plant grows on the column.
 pub fn plant_at(x: i32, z: i32, density: u8) -> bool {
@@ -256,6 +330,8 @@ pub struct Blocks {
     pub plants: Vec<u16>,
     pub tall_grass: (u16, u16),
     pub dirt: u16,
+    /// The blocks scattered objects use, in [`Stuff::ALL`] order.
+    pub stuff: Vec<u16>,
 }
 
 fn leaves(wood: &str) -> Block {
@@ -302,7 +378,13 @@ impl Blocks {
             plants,
             tall_grass: (world.id(&tall(false)), world.id(&tall(true))),
             dirt: world.id(&Block::new("dirt")),
+            stuff: Stuff::ALL.iter().map(|b| world.id(&b.block())).collect(),
         }
+    }
+
+    /// The id of one of the blocks scattered objects use.
+    pub fn stuff(&self, b: Stuff) -> u16 {
+        self.stuff[b as usize]
     }
 
     pub fn log_and_leaves(&self, feature: Feature) -> (u16, u16) {
@@ -319,6 +401,225 @@ impl Blocks {
         let i = (hash01(x, z, 4321) * self.plants.len() as f32) as usize;
         (self.plants[i.min(self.plants.len() - 1)], None)
     }
+}
+
+/// The blocks scattered objects are made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stuff {
+    Stone,
+    Cobblestone,
+    MossyCobblestone,
+    Andesite,
+    Gravel,
+    MossBlock,
+    MossCarpet,
+    OakLeaves,
+    AzaleaLeaves,
+    OakLogX,
+    OakLogZ,
+    SpruceLogX,
+    SpruceLogZ,
+    BirchLogX,
+    BirchLogZ,
+}
+
+impl Stuff {
+    pub const ALL: [Stuff; 15] = [
+        Stuff::Stone,
+        Stuff::Cobblestone,
+        Stuff::MossyCobblestone,
+        Stuff::Andesite,
+        Stuff::Gravel,
+        Stuff::MossBlock,
+        Stuff::MossCarpet,
+        Stuff::OakLeaves,
+        Stuff::AzaleaLeaves,
+        Stuff::OakLogX,
+        Stuff::OakLogZ,
+        Stuff::SpruceLogX,
+        Stuff::SpruceLogZ,
+        Stuff::BirchLogX,
+        Stuff::BirchLogZ,
+    ];
+
+    fn block(self) -> Block {
+        let lying = |wood: &str, axis: &str| {
+            Block::new(&format!("{wood}_log")).with("pillar_axis", Tag::string(axis))
+        };
+        // Leaves with no log near them stay because they are marked as placed.
+        let kept = |name: &str| {
+            Block::new(name)
+                .with("persistent_bit", Tag::bool(true))
+                .with("update_bit", Tag::bool(false))
+        };
+        match self {
+            Stuff::Stone => Block::new("stone"),
+            Stuff::Cobblestone => Block::new("cobblestone"),
+            Stuff::MossyCobblestone => Block::new("mossy_cobblestone"),
+            Stuff::Andesite => Block::new("andesite"),
+            Stuff::Gravel => Block::new("gravel"),
+            Stuff::MossBlock => Block::new("moss_block"),
+            Stuff::MossCarpet => Block::new("moss_carpet"),
+            Stuff::OakLeaves => kept("oak_leaves"),
+            Stuff::AzaleaLeaves => kept("azalea_leaves"),
+            Stuff::OakLogX => lying("oak", "x"),
+            Stuff::OakLogZ => lying("oak", "z"),
+            Stuff::SpruceLogX => lying("spruce", "x"),
+            Stuff::SpruceLogZ => lying("spruce", "z"),
+            Stuff::BirchLogX => lying("birch", "x"),
+            Stuff::BirchLogZ => lying("birch", "z"),
+        }
+    }
+}
+
+/// One block of a scattered object, relative to the top of the ground at its centre.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Piece {
+    pub dx: i32,
+    /// 0 takes the place of the top ground block of its own column; 1 and up stand on the
+    /// centre column's ground.
+    pub dy: i32,
+    pub dz: i32,
+    pub block: Stuff,
+}
+
+/// The blocks of a scattered object at (`x`, `z`). Like trees, the shape depends only on
+/// the kind and the column, so neighbouring chunks agree on it.
+pub fn scatter_shape(feature: Feature, x: i32, z: i32) -> Vec<Piece> {
+    let r = |salt: u64| hash01(x, z, 2000 + salt);
+    let pick =
+        |salt: u64, from: &[Stuff]| from[(r(salt) * from.len() as f32) as usize % from.len()];
+    let mut out = Vec::new();
+    let mut put = |dx: i32, dy: i32, dz: i32, block: Stuff| out.push(Piece { dx, dy, dz, block });
+    // A rough disc of radius `rad`: whether (dx, dz) is in it.
+    let disc = |dx: i32, dz: i32, rad: f32, salt: u64| {
+        let d = ((dx * dx + dz * dz) as f32).sqrt();
+        d <= rad - 0.6 || (d <= rad + 0.4 && hash01(x + dx, z + dz, 2100 + salt) < 0.55)
+    };
+    let rocks = [
+        Stuff::Stone,
+        Stuff::Cobblestone,
+        Stuff::Andesite,
+        Stuff::Cobblestone,
+    ];
+    match feature {
+        Feature::Stones => {
+            put(
+                0,
+                1,
+                0,
+                pick(
+                    1,
+                    &[
+                        Stuff::Cobblestone,
+                        Stuff::Stone,
+                        Stuff::Andesite,
+                        Stuff::MossyCobblestone,
+                    ],
+                ),
+            );
+            if r(2) < 0.35 {
+                let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][(r(3) * 4.0) as usize % 4];
+                put(dx, 1, dz, pick(4, &rocks));
+            }
+        }
+        Feature::Boulders => {
+            let rad: f32 = if r(1) < 0.5 { 1.4 } else { 2.3 };
+            let reach = rad.ceil() as i32;
+            for dy in 0..=reach {
+                for dz in -reach..=reach {
+                    for dx in -reach..=reach {
+                        // A dome: narrower towards the top, sunk one block into the ground.
+                        let flat = ((dx * dx + dz * dz) as f32).sqrt();
+                        let d = (flat * flat + (dy as f32 * 1.3).powi(2)).sqrt();
+                        if d > rad + 0.3
+                            || (d > rad - 0.5 && hash01(x + dx, z + dz, 2200 + dy as u64) < 0.4)
+                        {
+                            continue;
+                        }
+                        let top = dy == reach || d > rad - 1.2;
+                        let block = if top && hash01(x + dx, z + dz, 2300 + dy as u64) < 0.3 {
+                            Stuff::MossyCobblestone
+                        } else {
+                            rocks[(hash01(x + dx, z + dz, 2400 + dy as u64) * 4.0) as usize % 4]
+                        };
+                        put(dx, dy + 1, dz, block);
+                    }
+                }
+            }
+        }
+        Feature::FallenLogs => {
+            let len = 3 + (r(1) * 4.0) as i32;
+            let along_x = r(2) < 0.5;
+            let wood = (r(3) * 3.0) as usize % 3;
+            let block = [
+                [Stuff::OakLogX, Stuff::OakLogZ],
+                [Stuff::SpruceLogX, Stuff::SpruceLogZ],
+                [Stuff::BirchLogX, Stuff::BirchLogZ],
+            ][wood][if along_x { 0 } else { 1 }];
+            for i in -(len / 2)..len - len / 2 {
+                let (dx, dz) = if along_x { (i, 0) } else { (0, i) };
+                put(dx, 1, dz, block);
+                if hash01(x + dx, z + dz, 2500) < 0.3 {
+                    put(dx, 2, dz, Stuff::MossCarpet);
+                }
+            }
+        }
+        Feature::Bushes => {
+            let leaves = if r(1) < 0.3 {
+                Stuff::AzaleaLeaves
+            } else {
+                Stuff::OakLeaves
+            };
+            let big = r(2) < 0.4;
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let corner = dx != 0 && dz != 0;
+                    if corner && hash01(x + dx, z + dz, 2600) < 0.7 {
+                        continue;
+                    }
+                    put(dx, 1, dz, leaves);
+                }
+            }
+            if big {
+                put(0, 2, 0, leaves);
+            }
+        }
+        Feature::MossPatches => {
+            let rad = 1.5 + r(1) * 1.6;
+            for dz in -3..=3 {
+                for dx in -3..=3 {
+                    if !disc(dx, dz, rad, 1) {
+                        continue;
+                    }
+                    put(dx, 0, dz, Stuff::MossBlock);
+                    if hash01(x + dx, z + dz, 2700) < 0.3 {
+                        put(dx, 1, dz, Stuff::MossCarpet);
+                    }
+                }
+            }
+        }
+        Feature::RockyPatches => {
+            let rad = 1.5 + r(1) * 1.6;
+            let mix = [
+                Stuff::Cobblestone,
+                Stuff::Gravel,
+                Stuff::Andesite,
+                Stuff::Stone,
+                Stuff::Gravel,
+            ];
+            for dz in -3..=3 {
+                for dx in -3..=3 {
+                    if disc(dx, dz, rad, 2) {
+                        let i = (hash01(x + dx, z + dz, 2800) * 5.0) as usize % 5;
+                        put(dx, 0, dz, mix[i]);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 /// One block of a tree, relative to the top of the ground it grows from.
@@ -425,7 +726,7 @@ pub fn tree_shape(feature: Feature, x: i32, z: i32) -> Vec<Part> {
             layer(&mut parts, 0, 0, h + 1, 2, 53);
             trunk(&mut parts, 0, 0, 1, h);
         }
-        Feature::Plants => {}
+        _ => {}
     }
     // Leaves where a log goes are left out.
     let logs: Vec<(i32, i32, i32)> = parts
@@ -457,6 +758,38 @@ mod tests {
     }
 
     #[test]
+    fn scattered_objects_stay_within_reach_and_only_patches_go_into_the_ground() {
+        for f in Feature::SCATTER {
+            let mut any = 0;
+            for i in 0..300 {
+                let shape = scatter_shape(f, i * 7, i * 13 - 900);
+                assert!(!shape.is_empty(), "{f:?} at {i}");
+                any += shape.len();
+                for p in &shape {
+                    assert!(
+                        p.dx.abs() <= SCATTER_REACH && p.dz.abs() <= SCATTER_REACH,
+                        "{f:?} {p:?}"
+                    );
+                    let patch = matches!(f, Feature::MossPatches | Feature::RockyPatches);
+                    assert_eq!(
+                        p.dy == 0,
+                        patch && p.block != Stuff::MossCarpet,
+                        "{f:?} {p:?}"
+                    );
+                    assert!(p.dy <= 4);
+                }
+            }
+            assert!(any > 300);
+            assert!(f.is_scatter() && !f.is_tree());
+        }
+        assert!(
+            Feature::Cherry.is_tree()
+                && !Feature::Plants.is_tree()
+                && !Feature::Plants.is_scatter()
+        );
+    }
+
+    #[test]
     fn hash_is_spread_out() {
         let n = 10_000;
         let below: usize = (0..n)
@@ -485,10 +818,7 @@ mod tests {
 
     #[test]
     fn trees_have_a_trunk_on_the_ground_and_stay_within_reach() {
-        for f in Feature::ALL {
-            if f == Feature::Plants {
-                continue;
-            }
+        for f in Feature::ALL.into_iter().filter(|f| f.is_tree()) {
             for i in 0..50 {
                 let parts = tree_shape(f, i * 7, i * 13);
                 assert!(

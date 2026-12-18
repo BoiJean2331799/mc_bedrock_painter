@@ -45,6 +45,11 @@ fn lock(state: &Shared) -> MutexGuard<'_, Session> {
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// Commands that only read run off the main thread (`#[tauri::command(async)]`), so one
+// that waits for the project while an export holds it doesn't freeze the window, and the
+// export's progress shows. Commands that change the project stay on the main thread, so
+// they run one at a time in the order the window sent them (brush strokes, undo steps).
+
 fn with_project<T>(
     state: &Shared,
     f: impl FnOnce(&mut Project) -> Result<T, String>,
@@ -99,7 +104,7 @@ fn info_of(p: &Project) -> Info {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn info(state: State<'_, Shared>) -> Option<Info> {
     lock(&state).project.as_ref().map(info_of)
 }
@@ -254,7 +259,7 @@ fn set_settings(state: State<'_, Shared>, settings: Settings) -> Result<Info, St
 }
 
 /// A tile's picture as raw RGBA bytes; empty when there is no tile there.
-#[tauri::command]
+#[tauri::command(async)]
 fn tile_image(
     state: State<'_, Shared>,
     x: i32,
@@ -272,7 +277,7 @@ fn tile_image(
 
 /// Heights for the 3D view: `nx` x `nz` columns `step` blocks apart, as little-endian
 /// 32-bit floats, row by row; NaN where there is no ground.
-#[tauri::command]
+#[tauri::command(async)]
 fn heights(
     state: State<'_, Shared>,
     x0: i32,
@@ -299,7 +304,7 @@ fn heights(
 
 /// Painted ground types for the 3D view at the same points as `heights`: one byte each,
 /// 0 for none, else the 1-based ground type.
-#[tauri::command]
+#[tauri::command(async)]
 fn paint_samples(
     state: State<'_, Shared>,
     x0: i32,
@@ -321,7 +326,7 @@ fn paint_samples(
 
 /// Blocks for the 3D view: for each column of the area, row by row, 4 bytes: the top
 /// block's y (16-bit, little-endian; -32768 without ground), the kind of ground, and 0.
-#[tauri::command]
+#[tauri::command(async)]
 fn surface(
     state: State<'_, Shared>,
     x0: i32,
@@ -375,7 +380,7 @@ struct FeatureSwatch {
 
 /// The paint lists. Ground types from the open project's add-ons come after the built-in
 /// ones, so they are painted by the numbers that follow.
-#[tauri::command]
+#[tauri::command(async)]
 fn palettes(state: State<'_, Shared>) -> Palettes {
     let mut terrains: Vec<Swatch> = TERRAINS
         .iter()
@@ -430,7 +435,7 @@ fn palettes(state: State<'_, Shared>) -> Palettes {
 }
 
 /// The add-on packs kept in the project.
-#[tauri::command]
+#[tauri::command(async)]
 fn packs(state: State<'_, Shared>) -> Result<Vec<project::addons::PackInfo>, String> {
     with_project(&state, |p| Ok(p.packs()))
 }
@@ -513,7 +518,7 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
 
 /// Trees an export grows in an area, for the 3D view: 12 bytes each, x and z (32-bit),
 /// the y of the ground under it (16-bit), its kind (the feature id) and 0, all little-endian.
-#[tauri::command]
+#[tauri::command(async)]
 fn trees(
     state: State<'_, Shared>,
     x0: i32,
@@ -545,7 +550,7 @@ fn trees(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn height_at(state: State<'_, Shared>, x: i32, z: i32) -> Result<Option<f32>, String> {
     with_project(&state, |p| p.height(x, z).map_err(|e| e.to_string()))
 }
@@ -664,7 +669,7 @@ fn brush_items(session: &Session) -> Vec<BrushItem> {
     items
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn brushes(state: State<'_, Shared>) -> Vec<BrushItem> {
     brush_items(&lock(&state))
 }
@@ -876,7 +881,7 @@ async fn import_structure(state: State<'_, Shared>, path: String) -> Result<Stri
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn structures(state: State<'_, Shared>) -> Result<Vec<StructureInfo>, String> {
     with_project(&state, |p| Ok(p.structures()))
 }
@@ -889,7 +894,7 @@ fn remove_structure(state: State<'_, Shared>, name: String) -> Result<Info, Stri
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn placements(state: State<'_, Shared>) -> Result<Vec<PlacementView>, String> {
     with_project(&state, |p| Ok(placements_of(p)))
 }
@@ -954,7 +959,7 @@ fn remove_placement(state: State<'_, Shared>, id: u32) -> Result<Info, String> {
 
 /// A structure seen from above: width and depth (32-bit, little-endian), then one RGBA
 /// pixel per column.
-#[tauri::command]
+#[tauri::command(async)]
 fn structure_top(
     state: State<'_, Shared>,
     name: String,
@@ -978,7 +983,7 @@ const MAX_STRUCTURE_BLOCKS: usize = 300_000;
 
 /// Structure blocks in an area, for the 3D view: 16 bytes each, x, y and z (32-bit,
 /// little-endian), then red, green, blue and 255, or 128 for blocks light shows through.
-#[tauri::command]
+#[tauri::command(async)]
 fn structure_blocks(
     state: State<'_, Shared>,
     x0: i32,
@@ -1120,9 +1125,31 @@ struct ExportReport {
     seconds: f32,
 }
 
+/// Exports the project to `target` a strip at a time, telling the window how far along it
+/// is with `export-progress` events (0 to 1).
+fn export_project(
+    state: &Shared,
+    app: &tauri::AppHandle,
+    target: bedrock::Target,
+) -> Result<project::Exported, String> {
+    use tauri::Emitter;
+    let mut last = -1.0f32;
+    with_project(state, |p| {
+        p.export(target, |share| {
+            // A few dozen updates are plenty for a progress line.
+            if share - last >= 0.02 || share >= 1.0 {
+                last = share;
+                let _ = app.emit("export-progress", share);
+            }
+        })
+        .map_err(|e| e.to_string())
+    })
+}
+
 /// Exports the world as a `.mcworld` file, or as a folder when `folder` is true.
 #[tauri::command]
 async fn export_world(
+    app: tauri::AppHandle,
     state: State<'_, Shared>,
     path: String,
     folder: bool,
@@ -1130,21 +1157,21 @@ async fn export_world(
     let state = state.inner().clone();
     background(move || {
         let start = std::time::Instant::now();
-        let (world, report) = with_project(&state, |p| p.to_world().map_err(|e| e.to_string()))?;
         let path = PathBuf::from(path);
         // The save dialog has already asked whether to replace an existing file.
         if !folder && path.is_file() {
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
-        if folder {
-            world.save_folder(&path)
+        let target = if folder {
+            bedrock::Target::Folder(path)
         } else {
-            world.save_mcworld(&path)
-        }
-        .map_err(|e| e.to_string())?;
+            bedrock::Target::Mcworld(path)
+        };
+        let done = export_project(&state, &app, target)?;
+        let report = done.report;
         let (x, y, z) = report.spawn;
         Ok(ExportReport {
-            chunks: world.chunk_count(),
+            chunks: done.finished.chunks,
             water: report.percent(report.water),
             beach: report.percent(report.beach),
             grass: report.percent(report.grass),
@@ -1175,27 +1202,29 @@ struct UpdateReport {
 
 /// Updates a world folder exported earlier, rewriting only the chunks that changed.
 #[tauri::command]
-async fn update_world(state: State<'_, Shared>, path: String) -> Result<UpdateReport, String> {
+async fn update_world(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+    path: String,
+) -> Result<UpdateReport, String> {
     let state = state.inner().clone();
     background(move || {
         let start = std::time::Instant::now();
-        let (world, report) = with_project(&state, |p| p.to_world().map_err(|e| e.to_string()))?;
-        let update = world
-            .update_folder(&PathBuf::from(path))
-            .map_err(|e| e.to_string())?;
+        let done = export_project(&state, &app, bedrock::Target::Update(PathBuf::from(path)))?;
+        let update = done.finished.update.unwrap_or_default();
         Ok(UpdateReport {
             chunks: update.chunks,
             written: update.written,
             removed: update.removed,
             had_record: update.had_record,
-            packs: report.packs,
+            packs: done.report.packs,
             seconds: start.elapsed().as_secs_f32(),
         })
     })
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn game_modes() -> Vec<Mode> {
     vec![Mode::Creative, Mode::Survival, Mode::Adventure]
 }

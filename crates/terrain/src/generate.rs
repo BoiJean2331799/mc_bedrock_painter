@@ -227,6 +227,39 @@ impl Grid {
         self.at(x - self.x0, z - self.z0)
     }
 
+    /// The columns of the grid from world x `from` up to (not including) `to`, clipped to
+    /// the grid, over its whole depth, with every painted layer cut the same way.
+    pub fn columns(&self, from: i32, to: i32) -> Grid {
+        let a = (from - self.x0).clamp(0, self.width as i32) as usize;
+        let b = (to - self.x0).clamp(a as i32, self.width as i32) as usize;
+        let cut = |layer: &Vec<u8>| -> Vec<u8> {
+            if layer.is_empty() {
+                return Vec::new();
+            }
+            layer
+                .chunks(self.width)
+                .flat_map(|row| row[a..b].iter().copied())
+                .collect()
+        };
+        let heights: Vec<i32> = self
+            .heights
+            .chunks(self.width.max(1))
+            .flat_map(|row| row[a..b].iter().copied())
+            .collect();
+        Grid {
+            width: b - a,
+            height: if b > a { self.height } else { 0 },
+            x0: self.x0 + a as i32,
+            z0: self.z0,
+            heights: if b > a { heights } else { Vec::new() },
+            terrain: cut(&self.terrain),
+            biome: cut(&self.biome),
+            features: self.features.iter().map(|(f, l)| (*f, cut(l))).collect(),
+            custom_tops: self.custom_tops.clone(),
+            caves: self.caves.iter().map(|(c, l)| (*c, cut(l))).collect(),
+        }
+    }
+
     /// A painted layer's value at a column, 0 outside the grid or when nothing is painted.
     fn value(layer: &[u8], i: Option<usize>) -> u8 {
         i.and_then(|i| layer.get(i).copied()).unwrap_or(0)
@@ -249,9 +282,180 @@ pub fn generate(map: &Heightmap, settings: &Settings) -> Result<(World, Report),
     generate_grid(&grid, settings)
 }
 
-/// Builds the world from a grid of column heights. Only `name`, `sea_level`, `snow_line`
-/// and `game_mode` of the settings are used; heights are already in blocks.
+/// Builds the world from a grid of column heights. Only `name`, `sea_level`, `snow_line`,
+/// `game_mode` and `caves` of the settings are used; heights are already in blocks.
 pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report), String> {
+    let area = Area::of(grid);
+    let mut strip = build(grid, settings, None, area.centre())?;
+    if strip.world.chunk_count() == 0 {
+        return Err("there are no columns to build".into());
+    }
+    let mut total = Totals::default();
+    total.take(&mut strip);
+    let (spawn, report) = total.finish(settings)?;
+    strip.world.spawn = Some(spawn);
+    Ok((strip.world, report))
+}
+
+/// The map an export covers: the world x and z of its first column, and its size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub x0: i32,
+    pub z0: i32,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Area {
+    /// The area a grid covers.
+    pub fn of(grid: &Grid) -> Area {
+        Area {
+            x0: grid.x0,
+            z0: grid.z0,
+            width: grid.width,
+            height: grid.height,
+        }
+    }
+
+    /// Where spawn is looked for from: x = 0, z = 0 when the area holds it, else its middle.
+    fn centre(&self) -> (i32, i32) {
+        let (w, h) = (self.width as i32, self.height as i32);
+        if (self.x0..self.x0 + w).contains(&0) && (self.z0..self.z0 + h).contains(&0) {
+            (0, 0)
+        } else {
+            (self.x0 + w / 2, self.z0 + h / 2)
+        }
+    }
+}
+
+/// About how many chunks one strip of a big export holds.
+pub const STRIP_CHUNKS: usize = 4096;
+
+/// Columns a strip's grid needs past each side of the strip: what a column's ground looks
+/// at (its beach reach) plus what a tree reaches, with room to spare.
+pub fn strip_margin(settings: &Settings) -> i32 {
+    let rules = Rules::new(settings.sea_level, settings.resolved_snow_line());
+    TREE_REACH + rules.beach_reach + 2
+}
+
+/// Builds the world a strip of chunk columns at a time, so the whole world never has to be
+/// in memory: the size of a big export is then only limited by disk space. Strips run
+/// along z, so each one holds few chunk x values; Bedrock's database keys start with the
+/// chunk's x, so each strip's records land close together and writing stays fast.
+///
+/// `grid_for(from_x, to_x)` gives the columns of the area from world x `from_x` up to (not
+/// including) `to_x`, over the area's whole depth; it may give more columns than asked.
+/// `on_strip` gets each strip's world, the grid it was built from and its chunk x values;
+/// the world holds those chunks only. Returns a world with no chunks but the name, game
+/// mode and spawn, for `level.dat`, and the report of the whole world. The chunks come out
+/// the same as [`generate_grid`] builds them. A strip holds about `strip_chunks` chunks, at
+/// least one column of them; [`STRIP_CHUNKS`] suits an export.
+pub fn generate_strips(
+    area: Area,
+    settings: &Settings,
+    strip_chunks: usize,
+    mut grid_for: impl FnMut(i32, i32) -> Result<Grid, String>,
+    mut on_strip: impl FnMut(World, &Grid, std::ops::RangeInclusive<i32>) -> Result<(), String>,
+) -> Result<(World, Report), String> {
+    check_sea_level(settings)?;
+    if area.width == 0 || area.height == 0 {
+        return Err("there are no columns to build".into());
+    }
+    let margin = strip_margin(settings);
+    let (w, h) = (area.width as i32, area.height as i32);
+    let per_column = ((area.z0 + h - 1) >> 4) - (area.z0 >> 4) + 1;
+    let columns_per_strip = (strip_chunks.min(i32::MAX as usize) as i32 / per_column).max(1);
+    let (first, last) = (area.x0 >> 4, (area.x0 + w - 1) >> 4);
+    let centre = area.centre();
+    let mut total = Totals::default();
+    let mut cx = first;
+    while cx <= last {
+        let end = (cx + columns_per_strip - 1).min(last);
+        let from = (cx * 16 - margin).max(area.x0);
+        let to = ((end + 1) * 16 + margin).min(area.x0 + w);
+        let grid = grid_for(from, to)?;
+        let mut strip = build(&grid, settings, Some(cx..=end), centre)?;
+        total.take(&mut strip);
+        on_strip(strip.world, &grid, cx..=end)?;
+        cx = end + 1;
+    }
+    if total.report.columns == 0 {
+        return Err("there are no columns to build".into());
+    }
+    let (spawn, report) = total.finish(settings)?;
+    let mut top = World::new(&settings.name);
+    top.game_mode = settings.game_mode;
+    top.spawn = Some(spawn);
+    Ok((top, report))
+}
+
+/// The best place for players to appear in a strip: dry land first, then the nearest to
+/// the centre, then the first in row order (z, then x), wherever the strips were cut.
+#[derive(Clone, Copy, Debug)]
+struct SpawnPick {
+    dry: bool,
+    distance: i64,
+    at: (i32, i32, i32),
+}
+
+impl SpawnPick {
+    fn beats(&self, other: &Option<SpawnPick>) -> bool {
+        match other {
+            None => true,
+            Some(o) => {
+                let key = |p: &SpawnPick| (!p.dry, p.distance, p.at.2, p.at.0);
+                key(self) < key(o)
+            }
+        }
+    }
+}
+
+/// One strip, built.
+struct Strip {
+    world: World,
+    report: Report,
+    spawn: Option<SpawnPick>,
+    /// Lowest and highest column top in the strip's own columns.
+    range: Option<(i32, i32)>,
+}
+
+/// What the strips add up to.
+#[derive(Default)]
+struct Totals {
+    report: Report,
+    spawn: Option<SpawnPick>,
+    range: Option<(i32, i32)>,
+}
+
+impl Totals {
+    fn take(&mut self, strip: &mut Strip) {
+        self.report = std::mem::take(&mut self.report).merge(std::mem::take(&mut strip.report));
+        if let Some(pick) = strip.spawn.take()
+            && pick.beats(&self.spawn)
+        {
+            self.spawn = Some(pick);
+        }
+        if let Some((lo, hi)) = strip.range {
+            self.range = Some(match self.range {
+                Some((a, b)) => (a.min(lo), b.max(hi)),
+                None => (lo, hi),
+            });
+        }
+    }
+
+    fn finish(self, settings: &Settings) -> Result<((i32, i32, i32), Report), String> {
+        let mut report = self.report;
+        let (lo, hi) = self.range.unwrap_or((0, 0));
+        report.lowest = lo.clamp(MIN_Y + 1, MAX_Y);
+        report.highest = hi.clamp(MIN_Y + 1, MAX_Y);
+        report.snow_line = settings.resolved_snow_line();
+        let spawn = self.spawn.ok_or("there are no columns to build")?.at;
+        report.spawn = spawn;
+        Ok((spawn, report))
+    }
+}
+
+fn check_sea_level(settings: &Settings) -> Result<(), String> {
     if !(MIN_Y + 1..MAX_Y).contains(&settings.sea_level) {
         return Err(format!(
             "sea level must be between {} and {}",
@@ -259,6 +463,18 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
             MAX_Y - 1
         ));
     }
+    Ok(())
+}
+
+/// Builds the chunks of `grid` whose x is in `strip` (all of them for `None`), and finds
+/// the strip's spawn pick, nearest to `centre`, among the columns of those chunks.
+fn build(
+    grid: &Grid,
+    settings: &Settings,
+    strip: Option<std::ops::RangeInclusive<i32>>,
+    centre: (i32, i32),
+) -> Result<Strip, String> {
+    check_sea_level(settings)?;
     let mut world = World::new(&settings.name);
     world.game_mode = settings.game_mode;
     let ids = Palette::register(&mut world);
@@ -285,6 +501,7 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
     let chunk_range = |start: i32, len: i32| (start >> 4)..=((start + len - 1) >> 4);
     let positions: Vec<(i32, i32)> = chunk_range(z0, h)
         .flat_map(|cz| chunk_range(x0, w).map(move |cx| (cx, cz)))
+        .filter(|(cx, _)| strip.as_ref().is_none_or(|r| r.contains(cx)))
         .collect();
     let painted = paint::Blocks::register(&mut world);
     let custom: Vec<u16> = grid.custom_tops.iter().map(|b| world.id(b)).collect();
@@ -520,49 +737,59 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
             Some((cx, cz, chunk, report))
         })
         .collect();
-    if built.is_empty() {
-        return Err("there are no columns to build".into());
-    }
-
     let mut report = Report::default();
     for (cx, cz, chunk, part) in built {
         world.insert_chunk(cx, cz, chunk);
         report = report.merge(part);
     }
-    let tops = grid.heights.iter().filter(|&&y| y != Grid::VOID);
-    report.lowest = tops
-        .clone()
-        .copied()
-        .min()
-        .unwrap_or(0)
-        .clamp(MIN_Y + 1, MAX_Y);
-    report.highest = tops.copied().max().unwrap_or(0).clamp(MIN_Y + 1, MAX_Y);
-    report.snow_line = rules.snow_line;
 
-    // Spawn on dry land nearest the world's centre of x = 0, z = 0 when it is inside the
-    // grid, else the grid's middle; any built column when there is no dry land.
-    let (cx, cz) = if (x0..x0 + w).contains(&0) && (z0..z0 + h).contains(&0) {
-        (-x0, -z0)
-    } else {
-        (w / 2, h / 2)
+    // The strip's own columns of the grid: their lowest and highest tops, and the column
+    // where players appear (dry land nearest the centre; any built column when there is
+    // no dry land).
+    let (px0, px1) = match &strip {
+        Some(r) => (
+            (r.start() * 16 - x0).max(0),
+            ((r.end() + 1) * 16 - x0).min(w),
+        ),
+        None => (0, w),
     };
-    let columns = || (0..h).flat_map(|pz| (0..w).map(move |px| (px, pz)));
-    let nearest = |pixels: &mut dyn Iterator<Item = (i32, i32)>| {
-        pixels.min_by_key(|&(px, pz)| (px - cx).pow(2) + (pz - cz).pow(2))
-    };
-    let spawn_pixel = nearest(&mut columns().filter(|&(px, pz)| {
-        matches!(
-            ground_at(px, pz),
-            Some((_, Ground::Grass | Ground::Beach | Ground::Snow))
-        )
-    }))
-    .or_else(|| nearest(&mut columns().filter(|&(px, pz)| grid.at(px, pz).is_some())))
-    .expect("at least one column was built");
-    let (sx, sz) = (spawn_pixel.0 + x0, spawn_pixel.1 + z0);
-    let sy = world.top_y(sx, sz).unwrap_or(settings.sea_level) + 1;
-    world.spawn = Some((sx, sy, sz));
-    report.spawn = (sx, sy, sz);
-    Ok((world, report))
+    let mut range: Option<(i32, i32)> = None;
+    let mut spawn: Option<SpawnPick> = None;
+    for pz in 0..h {
+        for px in px0..px1 {
+            let Some(top) = grid.at(px, pz) else {
+                continue;
+            };
+            range = Some(match range {
+                Some((lo, hi)) => (lo.min(top), hi.max(top)),
+                None => (top, top),
+            });
+            let dry = matches!(
+                ground_at(px, pz),
+                Some((_, Ground::Grass | Ground::Beach | Ground::Snow))
+            );
+            let (x, z) = (px + x0, pz + z0);
+            let distance = i64::from(x - centre.0).pow(2) + i64::from(z - centre.1).pow(2);
+            let pick = SpawnPick {
+                dry,
+                distance,
+                at: (x, 0, z),
+            };
+            if pick.beats(&spawn) {
+                spawn = Some(pick);
+            }
+        }
+    }
+    if let Some(pick) = &mut spawn {
+        let (x, _, z) = pick.at;
+        pick.at.1 = world.top_y(x, z).unwrap_or(settings.sea_level) + 1;
+    }
+    Ok(Strip {
+        world,
+        report,
+        spawn,
+        range,
+    })
 }
 
 #[cfg(test)]
@@ -824,5 +1051,112 @@ mod tests {
             xs.iter().any(|&x| x < 16) && xs.iter().any(|&x| x >= 16),
             "the crown spans chunks 0 and 1"
         );
+    }
+    /// A busy 150 x 170 map that doesn't line up with chunks: an island with sea, beaches
+    /// and snow, painted ground, biomes, trees, plants and caves.
+    fn busy_grid() -> Grid {
+        let (w, h) = (150usize, 170usize);
+        let mut heights = Vec::with_capacity(w * h);
+        for z in 0..h {
+            for x in 0..w {
+                let d = ((x as f32 - 70.0).powi(2) + (z as f32 - 90.0).powi(2)).sqrt();
+                let top = (130.0 - d * 1.1) as i32;
+                heights.push(if x < 3 && z < 3 {
+                    Grid::VOID
+                } else {
+                    top.max(20)
+                });
+            }
+        }
+        let layer = |f: &dyn Fn(usize, usize) -> u8| -> Vec<u8> {
+            (0..w * h).map(|i| f(i % w, i / w)).collect()
+        };
+        let red_sand = TERRAINS.iter().position(|t| t.name == "Red sand").unwrap() as u8 + 1;
+        let desert = BIOMES.iter().position(|b| b.name == "Desert").unwrap() as u8 + 1;
+        Grid {
+            width: w,
+            height: h,
+            x0: -37,
+            z0: -53,
+            heights,
+            terrain: layer(&|x, z| {
+                if (x / 20 + z / 20) % 3 == 0 {
+                    red_sand
+                } else {
+                    0
+                }
+            }),
+            biome: layer(&|x, _| if x > 100 { desert } else { 0 }),
+            features: vec![
+                (Feature::Oak, layer(&|x, _| if x < 75 { 200 } else { 0 })),
+                (
+                    Feature::Plants,
+                    layer(&|_, z| if z % 7 < 4 { 255 } else { 0 }),
+                ),
+            ],
+            custom_tops: Vec::new(),
+            caves: vec![(Cave::ALL[0], layer(&|_, z| if z > 60 { 255 } else { 0 }))],
+        }
+    }
+
+    #[test]
+    fn a_world_built_in_strips_is_the_same_as_in_one_piece() {
+        let grid = busy_grid();
+        let mut settings = Settings::default();
+        settings.caves.everywhere = [0, 40, 0, 0];
+        let (whole, report) = generate_grid(&grid, &settings).unwrap();
+        assert!(report.trees > 10 && report.plants > 100 && report.cave_blocks > 1000);
+        assert!(report.water > 0 && report.beach > 0, "{report:?}");
+
+        for strip_chunks in [1, 25, 100_000] {
+            let mut hashes = std::collections::BTreeMap::new();
+            let mut strips = 0;
+            let (top, strip_report) = generate_strips(
+                Area::of(&grid),
+                &settings,
+                strip_chunks,
+                |from, to| Ok(grid.columns(from, to)),
+                |world, _, strip| {
+                    assert!(
+                        world
+                            .chunk_hashes()
+                            .keys()
+                            .all(|(cx, _)| strip.contains(cx))
+                    );
+                    hashes.extend(world.chunk_hashes());
+                    strips += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                hashes,
+                whole.chunk_hashes(),
+                "{strip_chunks} chunks a strip"
+            );
+            assert_eq!(format!("{strip_report:?}"), format!("{report:?}"));
+            assert_eq!(top.spawn, whole.spawn);
+            assert_eq!(top.chunk_count(), 0);
+            if strip_chunks == 1 {
+                assert_eq!(strips, 11, "one strip per column of chunks");
+            }
+        }
+    }
+
+    #[test]
+    fn grid_columns_cut_every_layer() {
+        let grid = busy_grid();
+        let part = grid.columns(-10, 5);
+        assert_eq!((part.x0, part.width, part.height), (-10, 15, 170));
+        assert_eq!(part.top_at(3, 40), grid.top_at(3, 40));
+        assert_eq!(part.heights.len(), part.terrain.len());
+        assert_eq!(part.features[1].1.len(), 15 * 170);
+        assert_eq!(
+            part.index_at(-10, 7).map(|i| part.biome[i]),
+            grid.index_at(-10, 7).map(|i| grid.biome[i])
+        );
+        let clipped = grid.columns(-100, -35);
+        assert_eq!((clipped.x0, clipped.width), (-37, 2));
+        assert_eq!(grid.columns(500, 600).width, 0);
     }
 }

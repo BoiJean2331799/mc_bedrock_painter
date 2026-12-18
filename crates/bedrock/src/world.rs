@@ -6,11 +6,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use rayon::prelude::*;
-
 use crate::block::Block;
 use crate::keys::{self, Dimension, Tag as KeyTag};
-use crate::level_dat::{self, GameMode, LevelSettings};
+use crate::level_dat::{GameMode, LevelSettings};
 use crate::nbt::{Compound, Tag as NbtTag};
 use crate::subchunk::{self, Layer};
 
@@ -624,7 +622,7 @@ impl World {
         self.chunks.get(&(chunk_x, chunk_z)).map(Self::data3d)
     }
 
-    fn settings(&self) -> LevelSettings {
+    pub(crate) fn settings(&self) -> LevelSettings {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
@@ -640,42 +638,8 @@ impl World {
     /// Saves the world as a folder: `level.dat`, `levelname.txt` and `db/`.
     /// This folder can go straight into a Bedrock Dedicated Server's `worlds` folder.
     pub fn save_folder(&self, dir: &Path) -> Result<(), SaveError> {
-        if self.chunks.is_empty() {
-            return Err(SaveError::Empty);
-        }
-        if dir.exists() {
-            return Err(SaveError::Exists(dir.to_path_buf()));
-        }
-        fs::create_dir_all(dir)?;
-        // Encoding is the slow part, so chunks are encoded on every core at once.
-        let chunks: Vec<_> = self.chunks.iter().collect();
-        let records: Vec<_> = chunks
-            .par_iter()
-            .flat_map_iter(|&(&(cx, cz), chunk)| self.chunk_records(cx, cz, chunk))
-            .collect();
-        crate::db::write_all(&dir.join("db"), records)
-            .map_err(|e| SaveError::Database(e.to_string()))?;
-        fs::write(
-            dir.join("level.dat"),
-            level_dat::to_file_bytes(&self.settings()),
-        )?;
-        fs::write(dir.join("levelname.txt"), self.name.as_bytes())?;
-        let packs = self.write_packs(dir, &[])?;
-        let hashes = chunks
-            .par_iter()
-            .map(|&(&(cx, cz), chunk)| {
-                (
-                    (cx, cz),
-                    crate::update::chunk_hash(&self.chunk_records(cx, cz, chunk)),
-                )
-            })
-            .collect();
-        crate::update::Record {
-            chunks: hashes,
-            packs,
-        }
-        .write(dir)?;
-        Ok(())
+        self.export(crate::stream::Target::Folder(dir.to_path_buf()))
+            .map(|_| ())
     }
 
     /// Writes the add-on packs and the files that turn them on, and returns the folders
@@ -749,22 +713,13 @@ impl World {
 
     /// Saves the world as a `.mcworld` file, which the game imports when opened.
     pub fn save_mcworld(&self, file: &Path) -> Result<(), SaveError> {
-        if file.exists() {
-            return Err(SaveError::Exists(file.to_path_buf()));
-        }
-        let staging = file.with_extension("mcworld-staging");
-        if staging.exists() {
-            return Err(SaveError::Exists(staging));
-        }
-        self.save_folder(&staging)?;
-        let result = zip_folder(&staging, file);
-        fs::remove_dir_all(&staging)?;
-        result
+        self.export(crate::stream::Target::Mcworld(file.to_path_buf()))
+            .map(|_| ())
     }
 }
 
 /// Zips the contents of `dir` (not the folder itself) into `file`.
-fn zip_folder(dir: &Path, file: &Path) -> Result<(), SaveError> {
+pub(crate) fn zip_folder(dir: &Path, file: &Path) -> Result<(), SaveError> {
     let mut zip = zip::ZipWriter::new(fs::File::create(file)?);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);

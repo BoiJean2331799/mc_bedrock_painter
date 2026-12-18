@@ -59,6 +59,7 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 34. [x] Re-export only changed chunks
 35. [x] Cave and overhang volume layers
 36. [x] Signed installers for Windows and Mac: kept unsigned for now (your choice, Dec 18, 2026). CI builds stay unsigned; the Mac asks once to allow the app, Windows shows "More info, Run anyway".
+37. [x] Export big maps piece by piece: the world is built and written in strips, so a 16384 x 16384 map exports with little memory. The app shows a percentage while it exports. (Asked Dec 18, 2026)
 
 ## Backlog: ideas for later
 Ideas suggested while building, worked on after the phases above.

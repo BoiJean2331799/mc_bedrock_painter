@@ -17,6 +17,7 @@ pub mod addons;
 pub mod brush;
 pub mod colours;
 pub mod erode;
+pub mod export;
 pub mod paint;
 pub mod preview;
 pub mod render;
@@ -38,6 +39,7 @@ use terrain::{Grid, Heightmap, Report};
 
 pub use brush::{Dab, Tool};
 pub use erode::{Area, Erosion};
+pub use export::Exported;
 pub use paint::{Paint, PaintDab};
 pub use shape::{Fade, Mask, Outline, Shape};
 pub use structures::{Footprint, Ground, Placement, StructureInfo};
@@ -753,6 +755,12 @@ impl Project {
     /// Every column's top in whole blocks, over the smallest rectangle of tiles that holds
     /// the map. Columns without ground are [`Grid::VOID`].
     pub fn grid(&mut self) -> Result<Grid> {
+        let area = self.export_area()?;
+        self.grid_columns(area.x0, area.x0 + area.width as i32)
+    }
+
+    /// The smallest rectangle of tiles that holds the map: what an export covers.
+    pub fn export_area(&self) -> Result<terrain::Area> {
         let keys = self.tile_keys();
         let Some(&(first_x, first_z)) = keys.first() else {
             return Err(Error::Format("the project has no ground to export".into()));
@@ -761,8 +769,32 @@ impl Project {
         for &(x, z) in &keys {
             (tx0, tx1, tz0, tz1) = (tx0.min(x), tx1.max(x), tz0.min(z), tz1.max(z));
         }
-        let width = (tx1 - tx0 + 1) as usize * TILE;
-        let height = (tz1 - tz0 + 1) as usize * TILE;
+        Ok(terrain::Area {
+            x0: tx0 * TILE as i32,
+            z0: tz0 * TILE as i32,
+            width: (tx1 - tx0 + 1) as usize * TILE,
+            height: (tz1 - tz0 + 1) as usize * TILE,
+        })
+    }
+
+    /// The columns of [`Project::grid`] from world x `from` up to (not including) `to`,
+    /// clipped to the export area, over its whole depth: only the tiles those columns
+    /// touch are read.
+    pub fn grid_columns(&mut self, from: i32, to: i32) -> Result<Grid> {
+        let area = self.export_area()?;
+        let from = from.clamp(area.x0, area.x0 + area.width as i32);
+        let to = to.clamp(from, area.x0 + area.width as i32);
+        let tz0 = area.z0.div_euclid(TILE as i32);
+        let width = (to - from) as usize;
+        let height = area.height;
+        let keys: Vec<(i32, i32)> = self
+            .tile_keys()
+            .into_iter()
+            .filter(|&(tx, _)| {
+                let x = tx * TILE as i32;
+                x < to && x + TILE as i32 > from
+            })
+            .collect();
         let mut heights = vec![Grid::VOID; width * height];
         // Painted layers the project has, each with its grid of values.
         let named = |name: &str| {
@@ -783,10 +815,13 @@ impl Project {
             let Some(tile) = self.tile(key)? else {
                 continue;
             };
-            let (ox, oz) = ((key.0 - tx0) as usize * TILE, (key.1 - tz0) as usize * TILE);
+            let oz = (key.1 - tz0) as usize * TILE;
+            // The tile's columns inside the asked columns, and where they land in the grid.
+            let tile_x = key.0 * TILE as i32;
+            let (first, end) = ((from - tile_x).max(0), (to - tile_x).min(TILE as i32));
             for lz in 0..TILE {
-                for lx in 0..TILE {
-                    let i = (oz + lz) * width + ox + lx;
+                for lx in first as usize..end as usize {
+                    let i = (oz + lz) * width + (tile_x + lx as i32 - from) as usize;
                     let raw = tile.raw_height(lx, lz);
                     if raw != tile::VOID {
                         heights[i] = terrain::generate::to_block(raw);
@@ -805,8 +840,8 @@ impl Project {
         let mut grid = Grid {
             width,
             height,
-            x0: tx0 * TILE as i32,
-            z0: tz0 * TILE as i32,
+            x0: from,
+            z0: area.z0,
             heights,
             terrain: terrain.map(|(_, v)| v).unwrap_or_default(),
             biome: biome.map(|(_, v)| v).unwrap_or_default(),

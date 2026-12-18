@@ -1,6 +1,7 @@
 // The window: toolbar, brush panel, map, status bar and the New and Export dialogs.
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import {
   api,
   BRUSH_THUMB,
@@ -367,9 +368,20 @@ function update(next: Info | null) {
   document.title = info ? `${info.unsaved ? "• " : ""}${name} – Bedrock Painter` : "Bedrock Painter";
 }
 
+/** The busy line without its share done, so progress can be added to it. */
+let busyText = "";
+
+// A big export writes the world a strip at a time and says how far along it is.
+void listen<number>("export-progress", (e) => {
+  if (!busy) return;
+  const done = Math.min(100, Math.round(e.payload * 100));
+  $("busy-text").textContent = done >= 100 ? `${busyText} finishing up` : `${busyText} ${done}%`;
+});
+
 async function withBusy<T>(text: string, work: () => Promise<T>): Promise<T | undefined> {
   if (busy) return undefined;
   busy = true;
+  busyText = text;
   $("busy-text").textContent = text;
   $("busy").hidden = false;
   update(info);

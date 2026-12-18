@@ -16,5 +16,5 @@ pub mod island;
 pub mod paint;
 pub mod surface;
 
-pub use generate::{Grid, Report, Settings, generate, generate_grid};
+pub use generate::{Area, Grid, Report, Settings, generate, generate_grid, generate_strips};
 pub use heightmap::Heightmap;

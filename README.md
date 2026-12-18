@@ -185,6 +185,12 @@ All columns sit on stone with bedrock at the bottom. Each chunk gets the ocean, 
 plains biome, whichever covers most of it. A 1024 x 1024 island builds and saves in about
 2 seconds on 4 cores, using about 200 MB of memory.
 
+Big worlds are built and written in strips of about 4096 chunks, one after the other, so
+the whole world is never in memory. Each strip runs the length of the map, in the order
+the world file keeps its chunks, so writing stays fast. On 4 cores, a 4096 x 4096 world takes about 27
+seconds and under 300 MB; 8192 x 8192 about 110 seconds; the largest map, 16384 x 16384
+(a million chunks), about 8 minutes and under 400 MB.
+
 ## Projects
 
 A project is the map you work on, saved as one `.bpaint` file, separate from the world it

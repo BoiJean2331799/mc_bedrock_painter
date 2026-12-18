@@ -406,6 +406,19 @@ impl Project {
     /// Writes every structure into a world built from `grid`. Returns how many structures
     /// and blocks were written.
     pub(crate) fn stamp_structures(&self, world: &mut World, grid: &Grid) -> (usize, usize) {
+        self.stamp_structures_in(world, grid, None)
+    }
+
+    /// Like [`Project::stamp_structures`], for one strip of an export: only blocks whose x
+    /// is in `strip` are written and counted, and a structure counts in the strip that holds
+    /// its first column with ground under it (in row order). `grid` must hold every column
+    /// of each structure that reaches the strip (see [`Project::structure_columns`]).
+    pub(crate) fn stamp_structures_in(
+        &self,
+        world: &mut World,
+        grid: &Grid,
+        strip: Option<std::ops::Range<i32>>,
+    ) -> (usize, usize) {
         let (mut count, mut blocks) = (0, 0);
         for p in &self.placements {
             let Some(stored) = self.structures.iter().find(|s| s.name == p.structure) else {
@@ -414,15 +427,49 @@ impl Project {
             let Some(f) = self.footprint(p) else {
                 continue;
             };
+            if let Some(r) = &strip
+                && (f.x0 >= r.end || f.x0 + f.width <= r.start)
+            {
+                continue;
+            }
             let Some(level) = level_of(f.columns().filter_map(|(x, z)| grid.top_at(x, z))) else {
                 continue;
             };
-            blocks += stamp(world, &stored.structure, p, f, level, |x, z| {
-                grid.top_at(x, z)
-            });
-            count += 1;
+            blocks += stamp(
+                world,
+                &stored.structure,
+                p,
+                f,
+                level,
+                strip.clone(),
+                |x, z| grid.top_at(x, z),
+            );
+            // The first column of the structure, in row order, that has ground under it.
+            let first = f.columns().find(|&(x, z)| grid.top_at(x, z).is_some());
+            if strip
+                .as_ref()
+                .is_none_or(|r| first.is_some_and(|(x, _)| r.contains(&x)))
+            {
+                count += 1;
+            }
         }
         (count, blocks)
+    }
+
+    /// The x columns from `from` up to (not including) `to`, widened to hold every
+    /// structure that reaches into them, so a strip's grid can place them whole.
+    pub(crate) fn structure_columns(&self, from: i32, to: i32) -> (i32, i32) {
+        let (mut from, mut to) = (from, to);
+        for p in &self.placements {
+            if let Some(f) = self.footprint(p)
+                && f.x0 < to
+                && f.x0 + f.width > from
+            {
+                from = from.min(f.x0);
+                to = to.max(f.x0 + f.width);
+            }
+        }
+        (from, to)
     }
 
     /// A top view of a structure as turned and mirrored: width, depth, and one RGBA pixel
@@ -510,8 +557,10 @@ fn stamp(
     p: &Placement,
     f: Footprint,
     level: i32,
+    strip: Option<std::ops::Range<i32>>,
     ground: impl Fn(i32, i32) -> Option<i32>,
 ) -> usize {
+    let keep = |x: i32| strip.as_ref().is_none_or(|r| r.contains(&x));
     let s = structure.transformed(p.turn, p.mirror);
     let base = level + 1 - p.sink;
     // World ids for the palette; `None` leaves the world's block (void, or air that
@@ -540,6 +589,9 @@ fn stamp(
                     v >= 0 && id_of(v).is_some_and(|id| id != 0)
                 });
                 let (wx, wz) = (f.x0 + x, f.z0 + z);
+                if !keep(wx) {
+                    continue;
+                }
                 let (Some(ly), Some(top)) = (lowest, ground(wx, wz)) else {
                     continue;
                 };
@@ -566,6 +618,9 @@ fn stamp(
         };
         let [x, y, z] = s.position(i);
         let (wx, wy, wz) = (f.x0 + x, base + y, f.z0 + z);
+        if !keep(wx) {
+            continue;
+        }
         world.set(wx, wy, wz, id);
         world.set_water(wx, wy, wz, id_of(s.water[i]).unwrap_or(0));
         world.remove_block_entity(wx, wy, wz);

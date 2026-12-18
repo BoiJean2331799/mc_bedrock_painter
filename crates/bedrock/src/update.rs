@@ -11,8 +11,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use rayon::prelude::*;
-
 use crate::pack::PackKind;
 use crate::world::{SaveError, World};
 
@@ -132,11 +130,6 @@ pub struct UpdateReport {
     pub had_record: bool,
 }
 
-/// Why a folder can't be updated.
-fn not_a_world(dir: &Path) -> SaveError {
-    SaveError::NotAWorld(dir.to_path_buf())
-}
-
 /// Every chunk record tag Bedrock keeps for terrain, so a rewritten chunk loses all of
 /// its old terrain (an old subchunk high up would otherwise stay floating). Entities
 /// (players' pets, item frames, armour stands) are stored elsewhere and are kept.
@@ -146,7 +139,7 @@ const TERRAIN_TAGS: [u8; 19] = [
 const SUBCHUNK_TAG: u8 = 47;
 
 /// The keys of every terrain record a chunk may have.
-fn terrain_keys(cx: i32, cz: i32) -> impl Iterator<Item = Vec<u8>> {
+pub(crate) fn terrain_keys(cx: i32, cz: i32) -> impl Iterator<Item = Vec<u8>> {
     let prefix = [cx.to_le_bytes(), cz.to_le_bytes()].concat();
     let plain = TERRAIN_TAGS.into_iter().map({
         let prefix = prefix.clone();
@@ -162,90 +155,8 @@ impl World {
     /// server), rewriting only the chunks that changed since that export. The world must
     /// not be open in the game or on a server while this runs.
     pub fn update_folder(&self, dir: &Path) -> Result<UpdateReport, SaveError> {
-        if self.chunks.is_empty() {
-            return Err(SaveError::Empty);
-        }
-        if !dir.join("level.dat").is_file() || !dir.join("db").is_dir() {
-            return Err(not_a_world(dir));
-        }
-        let old = Record::read(dir);
-        let had_record = old.is_some();
-        let old = old.unwrap_or_default();
-        // Hash every chunk on every core; keep the records only of chunks that changed.
-        let built: Vec<_> = self
-            .chunks
-            .par_iter()
-            .map(|(&(cx, cz), chunk)| {
-                let records = self.chunk_records(cx, cz, chunk);
-                let hash = chunk_hash(&records);
-                let changed = old.chunks.get(&(cx, cz)) != Some(&hash);
-                ((cx, cz), hash, changed.then_some(records))
-            })
-            .collect();
-        let gone: Vec<(i32, i32)> = old
-            .chunks
-            .keys()
-            .filter(|k| !self.chunks.contains_key(k))
-            .copied()
-            .collect();
-        let mut db = crate::db::open(&dir.join("db")).map_err(|e| {
-            if e.code == rusty_leveldb::StatusCode::LockError {
-                SaveError::InUse(dir.to_path_buf())
-            } else {
-                SaveError::Database(e.to_string())
-            }
-        })?;
-        let database = |e: rusty_leveldb::Status| SaveError::Database(e.to_string());
-        let mut batch = rusty_leveldb::WriteBatch::default();
-        let mut in_batch = 0usize;
-        let mut written = 0usize;
-        for (&(cx, cz), records) in built
-            .iter()
-            .filter_map(|(k, _, r)| r.as_ref().map(|r| (k, Some(r))))
-            .chain(gone.iter().map(|k| (k, None)))
-        {
-            for key in terrain_keys(cx, cz) {
-                batch.delete(&key);
-            }
-            if let Some(records) = records {
-                for (key, value) in records {
-                    batch.put(key, value);
-                }
-                written += 1;
-            }
-            in_batch += 1;
-            if in_batch == 128 {
-                db.write(std::mem::take(&mut batch), false)
-                    .map_err(database)?;
-                in_batch = 0;
-            }
-        }
-        if in_batch > 0 {
-            db.write(batch, false).map_err(database)?;
-        }
-        db.flush().map_err(database)?;
-        db.close().map_err(database)?;
-        drop(db);
-        // Packs: take away the folders the last export wrote, then write the current ones.
-        for p in &old.packs {
-            let folder = dir.join(p.kind.folder()).join(&p.folder);
-            if folder.is_dir() {
-                fs::remove_dir_all(folder)?;
-            }
-        }
-        let forget: Vec<String> = old.packs.iter().map(|p| p.uuid.clone()).collect();
-        let packs = self.write_packs(dir, &forget)?;
-        Record {
-            chunks: built.iter().map(|&(k, h, _)| (k, h)).collect(),
-            packs,
-        }
-        .write(dir)?;
-        Ok(UpdateReport {
-            chunks: self.chunks.len(),
-            written,
-            removed: gone.len(),
-            had_record,
-        })
+        let done = self.export(crate::stream::Target::Update(dir.to_path_buf()))?;
+        Ok(done.update.expect("an update reports what it did"))
     }
 }
 

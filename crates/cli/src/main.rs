@@ -21,7 +21,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use bedrock::{GameMode, World, blocks};
+use bedrock::{Export, GameMode, Target, World, blocks};
 use project::Project;
 use terrain::{Heightmap, Settings};
 
@@ -93,28 +93,35 @@ fn positional(args: &[String]) -> Option<&str> {
     None
 }
 
-/// Saves to `--mcworld FILE` or to the folder `--out DIR` (default `default_dir`).
+/// Where to write: `--mcworld FILE`, or the folder `--out DIR` (default `default_dir`).
+fn target(args: &[String], default_dir: &str) -> Target {
+    match flag(args, "--mcworld") {
+        Some(file) => Target::Mcworld(PathBuf::from(file)),
+        None => Target::Folder(PathBuf::from(flag(args, "--out").unwrap_or(default_dir))),
+    }
+}
+
+/// Says what was written and how long it took.
+fn print_written(target: &Target, chunks: usize, start: std::time::Instant) {
+    let secs = start.elapsed().as_secs_f32();
+    match target {
+        Target::Mcworld(file) => {
+            println!("Wrote {} ({chunks} chunks) in {secs:.1}s", file.display())
+        }
+        Target::Folder(dir) => println!(
+            "Wrote world folder {} ({chunks} chunks) in {secs:.1}s",
+            dir.display()
+        ),
+        Target::Update(dir) => println!("Updated {} in {secs:.1}s", dir.display()),
+    }
+}
+
+/// Saves a world built in one piece to `--mcworld FILE` or `--out DIR`.
 fn save(world: &World, args: &[String], default_dir: &str) -> Result<(), String> {
     let start = std::time::Instant::now();
-    if let Some(file) = flag(args, "--mcworld") {
-        let file = PathBuf::from(file);
-        world.save_mcworld(&file).map_err(|e| e.to_string())?;
-        println!(
-            "Wrote {} ({} chunks) in {:.1}s",
-            file.display(),
-            world.chunk_count(),
-            start.elapsed().as_secs_f32()
-        );
-    } else {
-        let dir = PathBuf::from(flag(args, "--out").unwrap_or(default_dir));
-        world.save_folder(&dir).map_err(|e| e.to_string())?;
-        println!(
-            "Wrote world folder {} ({} chunks) in {:.1}s",
-            dir.display(),
-            world.chunk_count(),
-            start.elapsed().as_secs_f32()
-        );
-    }
+    let target = target(args, default_dir);
+    let done = world.export(target.clone()).map_err(|e| e.to_string())?;
+    print_written(&target, done.chunks, start);
     Ok(())
 }
 
@@ -169,8 +176,8 @@ fn prepare_import(args: &[String]) -> Result<(Heightmap, Settings), String> {
         let h = ((map.height as f64 * f).round() as usize).max(1);
         map = map.resized(w, h);
     }
-    if map.width * map.height > 8192 * 8192 {
-        return Err("the world would be larger than 8192 x 8192 blocks".into());
+    if map.width * map.height > 16384 * 16384 {
+        return Err("the world would be larger than 16384 x 16384 blocks".into());
     }
     map = map.blurred(number(args, "--blur", 0usize)?);
 
@@ -203,11 +210,29 @@ fn prepare_import(args: &[String]) -> Result<(Heightmap, Settings), String> {
 fn import(args: &[String]) -> Result<(), String> {
     let (map, settings) = prepare_import(args)?;
     let start = std::time::Instant::now();
-    let (world, report) = terrain::generate(&map, &settings)?;
+    let (width, height) = (map.width, map.height);
+    settings.check()?;
+    let grid = terrain::Grid::centred(width, height, settings.heights(&map));
+    drop(map);
+    // Built and written a strip at a time, so a big heightmap needs little memory.
+    let target = target(args, "imported_world");
+    let mut export = Export::start(target.clone()).map_err(|e| e.to_string())?;
+    let built = terrain::generate_strips(
+        terrain::Area::of(&grid),
+        &settings,
+        terrain::generate::STRIP_CHUNKS,
+        |from, to| Ok(grid.columns(from, to)),
+        |world, _, _| export.add(&world).map_err(|e| e.to_string()),
+    );
+    let (top, report) = match built {
+        Ok(built) => built,
+        Err(e) => {
+            export.abandon();
+            return Err(e);
+        }
+    };
     println!(
-        "Built {} x {} blocks in {:.1}s: heights {} to {}, sea level {}, snow from {}",
-        map.width,
-        map.height,
+        "Built {width} x {height} blocks in {:.1}s: heights {} to {}, sea level {}, snow from {}",
         start.elapsed().as_secs_f32(),
         report.lowest,
         report.highest,
@@ -215,7 +240,9 @@ fn import(args: &[String]) -> Result<(), String> {
         report.snow_line
     );
     print_report(&report);
-    save(&world, args, "imported_world")
+    let done = export.finish(&top).map_err(|e| e.to_string())?;
+    print_written(&target, done.chunks, start);
+    Ok(())
 }
 
 fn print_report(report: &terrain::Report) {
@@ -321,14 +348,13 @@ fn project_info(args: &[String]) -> Result<(), String> {
 fn project_export(args: &[String]) -> Result<(), String> {
     let (_, mut project) = open_project(args)?;
     let start = std::time::Instant::now();
-    let (world, report) = project.to_world().map_err(|e| e.to_string())?;
-    println!(
-        "Built {} chunks in {:.1}s",
-        world.chunk_count(),
-        start.elapsed().as_secs_f32()
-    );
-    print_report(&report);
-    save(&world, args, "exported_world")
+    let target = target(args, "exported_world");
+    let done = project
+        .export(target.clone(), |_| {})
+        .map_err(|e| e.to_string())?;
+    print_report(&done.report);
+    print_written(&target, done.finished.chunks, start);
+    Ok(())
 }
 
 fn project_update(args: &[String]) -> Result<(), String> {
@@ -339,11 +365,11 @@ fn project_update(args: &[String]) -> Result<(), String> {
         .nth(1)
         .ok_or("give the world folder to update")?;
     let start = std::time::Instant::now();
-    let (world, report) = project.to_world().map_err(|e| e.to_string())?;
-    print_report(&report);
-    let update = world
-        .update_folder(&PathBuf::from(folder))
+    let done = project
+        .export(Target::Update(PathBuf::from(folder)), |_| {})
         .map_err(|e| e.to_string())?;
+    print_report(&done.report);
+    let update = done.finished.update.unwrap_or_default();
     if !update.had_record {
         println!("  No record of an earlier export, so every chunk was written.");
     }

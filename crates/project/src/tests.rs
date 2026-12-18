@@ -467,3 +467,125 @@ fn painted_caves_are_carved_under_the_ground() {
     fs::remove_file(&path).unwrap();
     assert_eq!(back.settings.caves.seed, 2);
 }
+
+/// A 20 x 6 x 40 hall: a stone floor and walls with a chest in it, long enough to cross
+/// several strips of an export.
+fn hall() -> Vec<u8> {
+    use bedrock::nbt::Tag;
+    let mut s = bedrock::Structure::new([20, 6, 40]);
+    let stone = s.palette_id(&bedrock::blocks::stone());
+    let air = s.palette_id(&bedrock::Block::air());
+    let chest = s.palette_id(&bedrock::Block::new("chest"));
+    for x in 0..20 {
+        for z in 0..40 {
+            s.set(x, 0, z, stone);
+            for y in 1..6 {
+                let wall = x == 0 || x == 19 || z == 0 || z == 39;
+                s.set(x, y, z, if wall { stone } else { air });
+            }
+        }
+    }
+    s.set(5, 1, 17, chest);
+    let i = s.index(5, 1, 17);
+    s.block_entities
+        .insert(i, vec![("id".into(), Tag::string("Chest"))]);
+    s.to_bytes()
+}
+
+#[test]
+fn an_export_in_strips_writes_the_same_world_as_in_one_piece() {
+    let mut p = Project::from_heightmap(&hill(200, 150), &whole_block_import()).unwrap();
+    let oak = p.add_layer(Feature::Oak.name());
+    let plants = p.add_layer(Feature::Plants.name());
+    let tunnels = p.add_layer(Cave::Tunnels.name());
+    let ground = p.add_layer(paint::TERRAIN_LAYER);
+    for x in -100..100 {
+        for z in -75..75 {
+            p.set_layer(x, z, oak, if x < 0 { 90 } else { 0 }).unwrap();
+            p.set_layer(x, z, plants, 200).unwrap();
+            p.set_layer(x, z, tunnels, if z > 20 { 255 } else { 0 })
+                .unwrap();
+            p.set_layer(x, z, ground, if (x + z) % 50 < 10 { 3 } else { 0 })
+                .unwrap();
+        }
+    }
+    let name = p.import_structure("Hall", hall()).unwrap();
+    for (x, z, g) in [
+        (-30, -5, Ground::Fill),
+        (40, 31, Ground::AsIs),
+        (10, -60, Ground::Fill),
+    ] {
+        p.place(Placement {
+            id: 0,
+            structure: name.clone(),
+            x,
+            z,
+            turn: 1,
+            mirror: false,
+            ground: g,
+            sink: 0,
+            clear: true,
+        })
+        .unwrap();
+    }
+    let (whole, whole_report) = p.to_world().unwrap();
+    assert_eq!(whole_report.structures, 3);
+    assert!(whole_report.trees > 20 && whole_report.cave_blocks > 0);
+
+    let base = std::env::temp_dir().join(format!("bpaint-strips-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    whole.save_folder(&base.join("whole")).unwrap();
+    let whole_record = bedrock::update::Record::read(&base.join("whole")).unwrap();
+    for strip_chunks in [1, 30, 1_000_000] {
+        let dir = base.join(format!("strips-{strip_chunks}"));
+        let mut shares = Vec::new();
+        let done = p
+            .export_in_strips(bedrock::Target::Folder(dir.clone()), strip_chunks, |s| {
+                shares.push(s)
+            })
+            .unwrap();
+        let record = bedrock::update::Record::read(&dir).unwrap();
+        assert_eq!(record.chunks, whole_record.chunks, "{strip_chunks}");
+        assert_eq!(done.finished.chunks, whole.chunk_count());
+        assert_eq!(
+            format!("{:?}", done.report),
+            format!("{whole_report:?}"),
+            "{strip_chunks}"
+        );
+        assert_eq!(shares.last(), Some(&1.0));
+        assert!(shares.windows(2).all(|w| w[0] < w[1]));
+        if strip_chunks == 1 {
+            assert!(shares.len() > 8);
+        }
+        assert_eq!(
+            bedrock::world::inspect(&dir).unwrap(),
+            bedrock::world::inspect(&base.join("whole")).unwrap()
+        );
+    }
+
+    // An update in strips of an unchanged world writes nothing; a .mcworld unzips the same.
+    let update = p
+        .export_in_strips(bedrock::Target::Update(base.join("whole")), 30, |_| {})
+        .unwrap();
+    let report = update.finished.update.unwrap();
+    assert_eq!((report.written, report.removed), (0, 0));
+    assert!(report.had_record);
+    let file = base.join("w.mcworld");
+    p.export(bedrock::Target::Mcworld(file.clone()), |_| {})
+        .unwrap();
+    assert!(file.is_file() && !base.join("w.mcworld-staging").exists());
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_failed_export_leaves_nothing_behind() {
+    let p = Project::new(Settings::default());
+    let mut p = p;
+    let dir = std::env::temp_dir().join(format!("bpaint-empty-export-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        p.export(bedrock::Target::Folder(dir.clone()), |_| {})
+            .is_err()
+    );
+    assert!(!dir.exists());
+}

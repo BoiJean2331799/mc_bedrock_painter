@@ -796,4 +796,96 @@ mod tests {
         assert_eq!(back.structure("hut"), p.structure("hut"));
         std::fs::remove_file(&file).unwrap();
     }
+    #[test]
+    fn turned_stairs_doors_and_water_come_out_right() {
+        // Waterlogged stairs facing east, a door facing east, and a bed pointing south (its
+        // head south of its foot, as the game saves it). Unset blocks are structure void.
+        let mut s = Structure::new([2, 2, 3]);
+        let stairs = s.palette_id(&Block::new("oak_stairs").with("weirdo_direction", Tag::Int(0)));
+        let water = s.palette_id(&blocks::water());
+        let door = |upper: i8| {
+            Block::new("wooden_door")
+                .with("direction", Tag::Int(0))
+                .with("door_hinge_bit", Tag::Byte(0))
+                .with("upper_block_bit", Tag::Byte(upper))
+        };
+        let lower = s.palette_id(&door(0));
+        let upper = s.palette_id(&door(1));
+        let bed = |head: i8| {
+            Block::new("bed")
+                .with("direction", Tag::Int(0))
+                .with("head_piece_bit", Tag::Byte(head))
+        };
+        let foot = s.palette_id(&bed(0));
+        let head = s.palette_id(&bed(1));
+        s.set(0, 0, 0, stairs);
+        let i = s.index(0, 0, 0);
+        s.water[i] = water;
+        s.set(1, 0, 0, lower);
+        s.set(1, 1, 0, upper);
+        s.set(0, 0, 1, foot);
+        s.set(0, 0, 2, head);
+        let mut p = slope();
+        p.import_structure("bits", s.to_bytes()).unwrap();
+        let mut q = placement("bits", Ground::AsIs);
+        q.turn = 1;
+        p.place(q).unwrap();
+        let (world, _) = p.to_world().unwrap();
+        let mut found = std::collections::HashMap::new();
+        for x in 0..20 {
+            for z in -10..10 {
+                for y in 60..100 {
+                    let b = world.block(world.get(x, y, z));
+                    let key = match b.name.as_str() {
+                        "minecraft:oak_stairs" => "stairs",
+                        "minecraft:wooden_door" => "door",
+                        "minecraft:bed" => "bed",
+                        _ => continue,
+                    };
+                    found.entry(key).or_insert_with(Vec::new).push((
+                        (x, y, z),
+                        b.clone(),
+                        world.get_water(x, y, z),
+                    ));
+                }
+            }
+        }
+        let state = |b: &Block, k: &str| Tag::Compound(b.states.clone()).get(k).cloned();
+        // A quarter turn clockwise: east becomes south.
+        let (_, st, wet) = &found["stairs"][0];
+        assert_eq!(
+            state(st, "weirdo_direction"),
+            Some(Tag::Int(2)),
+            "stairs face south"
+        );
+        assert_ne!(*wet, 0, "the stairs keep their water");
+        assert_eq!(world.block(*wet).name, "minecraft:water");
+        let doors = &found["door"];
+        assert_eq!(doors.len(), 2);
+        assert!(
+            doors
+                .iter()
+                .all(|d| state(&d.1, "direction") == Some(Tag::Int(1)))
+        );
+        assert_eq!(doors[0].0.0, doors[1].0.0, "both door halves in one column");
+        assert_eq!(doors[0].0.2, doors[1].0.2);
+        // The bed now points west: its head is west of its foot.
+        let beds = &found["bed"];
+        assert_eq!(beds.len(), 2);
+        let foot = beds
+            .iter()
+            .find(|b| state(&b.1, "head_piece_bit") == Some(Tag::Byte(0)))
+            .unwrap();
+        let head = beds
+            .iter()
+            .find(|b| state(&b.1, "head_piece_bit") == Some(Tag::Byte(1)))
+            .unwrap();
+        assert_eq!(
+            state(&foot.1, "direction"),
+            Some(Tag::Int(1)),
+            "bed faces west"
+        );
+        assert_eq!(head.0.0, foot.0.0 - 1, "head just west of the foot");
+        assert_eq!(head.0.2, foot.0.2);
+    }
 }

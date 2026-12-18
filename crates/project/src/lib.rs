@@ -18,6 +18,7 @@ pub mod brush;
 pub mod colours;
 pub mod erode;
 pub mod export;
+pub mod open_world;
 pub mod paint;
 pub mod preview;
 pub mod render;

@@ -148,3 +148,8 @@ Ideas suggested while building, worked on after the phases above.
   number; the Resources tool (key O) paints a place richer or poorer, up to four times or
   none. Ores never go into caves, lakes or the soil on top. Still to do: decorated caves
   (dripstone, lush caves) and small water and lava pockets in the stone.
+- **Done Dec 18, 2026.** Open a world: the Open button also takes a Minecraft Bedrock world
+  (a `.mcworld`, a `.zip` with the world in it, or a world folder's `level.dat`) and turns it
+  into a new project with the world's land shape, ground types, biomes and sea level, ready
+  to paint and export again. Trees, buildings, caves and the underground are left out, and
+  only the overworld is read. (Asked Dec 18, 2026, when opening a .mcworld didn't work)

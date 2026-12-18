@@ -658,12 +658,30 @@ newForm.addEventListener("submit", async (e) => {
 
 const PROJECT_FILTER = [{ name: "Bedrock Painter project", extensions: ["bpaint"] }];
 
+const OPEN_FILTER = [
+  { name: "Project or Minecraft world", extensions: ["bpaint", "mcworld", "zip", "dat"] },
+  ...PROJECT_FILTER,
+  { name: "Minecraft world", extensions: ["mcworld", "zip", "dat"] },
+];
+
+/** Opens a project, or turns a Minecraft world into a new one. */
 async function openProject() {
   if (busy || !(await okToDiscard())) return;
-  const path = await open({ title: "Open a project", filters: PROJECT_FILTER });
+  const path = await open({ title: "Open a project or a world", filters: OPEN_FILTER });
   if (typeof path !== "string") return;
-  const next = await withBusy("Opening…", () => api.openProject(path));
-  if (next) loaded(next);
+  if (/\.bpaint$/i.test(path)) {
+    const next = await withBusy("Opening…", () => api.openProject(path));
+    if (next) loaded(next);
+    return;
+  }
+  const world = await withBusy("Reading the world…", () => api.openWorld(path));
+  if (!world) return;
+  loaded(world.info);
+  const o = world.opened;
+  const left = o.covered_columns > 0 ? " Trees and buildings were left out." : "";
+  say(
+    `Opened ${o.name}: ${o.columns.toLocaleString()} columns, sea level ${o.sea_level}.${left} Save it as a project to keep it.`,
+  );
 }
 
 /** Saves; asks where when the project has never been saved or `choose` is set. */

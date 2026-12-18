@@ -118,6 +118,21 @@ pub fn open(path: &Path) -> Result<DB, Status> {
     )
 }
 
+/// Calls `each` with every key and value of a database, in key order. Opening a database
+/// can tidy its files, so read a copy when the original must stay as it is.
+pub fn read_all(path: &Path, mut each: impl FnMut(&[u8], &[u8])) -> Result<(), Status> {
+    use rusty_leveldb::LdbIterator;
+    let mut db = open(path)?;
+    let mut iter = db.new_iter()?;
+    while iter.advance() {
+        if let Some((key, value)) = iter.current() {
+            each(&key, &value);
+        }
+    }
+    drop(iter);
+    db.close()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

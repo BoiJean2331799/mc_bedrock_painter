@@ -770,3 +770,99 @@ fn exports_get_ores_and_painting_makes_a_place_richer_or_poorer() {
     let old: Settings = serde_json::from_str(r#"{"name":"old","sea_level":62}"#).unwrap();
     assert_eq!(old.resources, crate::Resources::default());
 }
+
+#[test]
+fn an_exported_world_opens_back_as_the_same_land() {
+    let mut p = Project::from_heightmap(&hill(160, 120), &whole_block_import()).unwrap();
+    let oak = p.add_layer(Feature::Oak.name());
+    let plants = p.add_layer(Feature::Plants.name());
+    let ground = p.add_layer(paint::TERRAIN_LAYER);
+    let biome = p.add_layer(paint::BIOME_LAYER);
+    let sand = 1 + terrain::paint::TERRAINS
+        .iter()
+        .position(|t| t.name == "Sand")
+        .unwrap() as u8;
+    let desert = 1 + terrain::paint::BIOMES
+        .iter()
+        .position(|b| b.name == "Desert")
+        .unwrap() as u8;
+    for x in -80..80 {
+        for z in -60..60 {
+            p.set_layer(x, z, oak, if x < -10 { 120 } else { 0 })
+                .unwrap();
+            p.set_layer(x, z, plants, 200).unwrap();
+            if x > 30 {
+                p.set_layer(x, z, ground, sand).unwrap();
+                p.set_layer(x, z, biome, desert).unwrap();
+            }
+        }
+    }
+    let base = std::env::temp_dir().join(format!("bpaint-open-world-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let file = base.join("hill.mcworld");
+    let exported = p
+        .export(bedrock::Target::Mcworld(file.clone()), |_| {})
+        .unwrap();
+    assert!(exported.report.trees > 20);
+
+    for path in [
+        file.clone(),
+        base.join("folder"),
+        base.join("folder/level.dat"),
+    ] {
+        if path.ends_with("folder") {
+            p.export(bedrock::Target::Folder(path.clone()), |_| {})
+                .unwrap();
+        }
+        let (mut back, opened) = open_world::open_world(&path).unwrap();
+        assert_eq!(opened.name, "Hill", "{path:?}");
+        assert_eq!(opened.sea_level, 62, "{opened:?}");
+        assert_eq!(opened.columns, 160 * 120, "{opened:?}");
+        assert!(
+            opened.water_columns > 1000 && opened.covered_columns > 100,
+            "{opened:?}"
+        );
+        let back_ground = back.layer_id(paint::TERRAIN_LAYER).unwrap();
+        let back_biome = back.layer_id(paint::BIOME_LAYER).unwrap();
+        // Trees and plants are looked through: every column has the ground it was given.
+        for x in (-80..80).step_by(7) {
+            for z in (-60..60).step_by(5) {
+                let was = terrain::generate::to_block(terrain::generate::to_steps(
+                    p.height(x, z).unwrap().unwrap(),
+                ));
+                assert_eq!(back.height(x, z).unwrap(), Some(was as f32), "{x} {z}");
+                if x > 30 && was > 64 {
+                    assert_eq!(back.layer(x, z, back_ground).unwrap(), sand, "{x} {z}");
+                    assert_eq!(back.layer(x, z, back_biome).unwrap(), desert, "{x} {z}");
+                }
+            }
+        }
+        // Outside the opened land there is nothing, and the game makes its own.
+        assert_eq!(back.height(200, 0).unwrap(), None);
+        assert_eq!(back.settings.beyond, bedrock::Beyond::Normal);
+        // Exporting it again gives the same ground.
+        let (world, _) = back.to_world().unwrap();
+        for (x, z) in [(0, 0), (-20, 15), (25, 5), (10, -30)] {
+            assert_eq!(
+                world.top_y(x, z),
+                back.height(x, z).unwrap().map(|h| h as i32)
+            );
+        }
+    }
+    // Nothing is left behind from unpacking the .mcworld.
+    let left = fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(&format!("bedrock-painter-open-{}-", std::process::id()))
+        })
+        .count();
+    assert_eq!(left, 0);
+    assert!(open_world::open_world(&base.join("nothing.zip")).is_err());
+    fs::write(base.join("not.zip"), b"hello").unwrap();
+    assert!(open_world::open_world(&base.join("not.zip")).is_err());
+    fs::remove_dir_all(&base).unwrap();
+}

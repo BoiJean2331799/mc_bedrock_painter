@@ -265,6 +265,23 @@ export interface PlaceResult {
   changed: [number, number][];
 }
 
+/** What opening a Minecraft world found. */
+export interface Opened {
+  name: string;
+  chunks: number;
+  columns: number;
+  water_columns: number;
+  sea_level: number;
+  ground_painted: number;
+  biomes_painted: number;
+  covered_columns: number;
+}
+
+export interface OpenedWorld {
+  info: Info;
+  opened: Opened;
+}
+
 export const api = {
   info: () => invoke<Info | null>("info"),
   heightmapInfo: (path: string) => invoke<HeightmapInfo>("heightmap_info", { path }),
@@ -272,6 +289,7 @@ export const api = {
   newFlat: (name: string, width: number, height: number, ground: number, seaLevel: number) =>
     invoke<Info>("new_flat", { name, width, height, ground, seaLevel }),
   openProject: (path: string) => invoke<Info>("open_project", { path }),
+  openWorld: (path: string) => invoke<OpenedWorld>("open_world", { path }),
   saveProject: (path: string | null) => invoke<Info>("save_project", { path }),
   setSettings: (settings: Settings) => invoke<Info>("set_settings", { settings }),
   tileImage: (x: number, z: number, lod: number, biomes: boolean) =>

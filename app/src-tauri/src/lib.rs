@@ -318,6 +318,27 @@ async fn open_project(state: State<'_, Shared>, path: String) -> Result<Info, St
     .await
 }
 
+/// An opened world as a new project, with what was found in it.
+#[derive(Serialize)]
+struct OpenedWorld {
+    info: Info,
+    opened: project::open_world::Opened,
+}
+
+/// Turns a Minecraft world (.mcworld, .zip, world folder or its level.dat) into a new project.
+#[tauri::command]
+async fn open_world(state: State<'_, Shared>, path: String) -> Result<OpenedWorld, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let (project, opened) =
+            project::open_world::open_world(&PathBuf::from(path)).map_err(|e| e.to_string())?;
+        let info = info_of(&project);
+        lock(&state).project = Some(project);
+        Ok(OpenedWorld { info, opened })
+    })
+    .await
+}
+
 /// Saves to `path`, or where the project was last saved when `path` is `None`.
 #[tauri::command]
 async fn save_project(state: State<'_, Shared>, path: Option<String>) -> Result<Info, String> {
@@ -1571,6 +1592,7 @@ pub fn run() {
             new_generated,
             export_heightmap,
             open_project,
+            open_world,
             save_project,
             set_settings,
             tile_image,

@@ -2436,7 +2436,10 @@ name = "project"
 version = "0.1.0"
 dependencies = [
  "bedrock",
+ "bedrock-world",
+ "bytes",
  "png",
+ "rayon",
  "serde",
  "serde_json",
  "terrain",

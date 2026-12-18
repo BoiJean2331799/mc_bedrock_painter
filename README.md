@@ -121,7 +121,13 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures),
    with painted caves cut out of them down to 64 blocks under the ground, and their water
    and lava shown.
-8. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file, a `.zip`
+8. **Open** opens a `.bpaint` project, or turns a Minecraft Bedrock world into a new project:
+   pick its `.mcworld` file, a `.zip` with the world in it, or the `level.dat` inside a world
+   folder. The project gets the world's land shape, its ground (grass, sand, stone, snow and
+   so on), its biomes and its sea level. Trees, buildings, caves and everything under the
+   ground are left out, so exporting it again gives the land without them. Only the
+   overworld is read, up to 16384 × 16384 blocks.
+9. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file, a `.zip`
    file or a world folder for a server, with the world name, game mode, sea level and snow
    line. A `.zip` holds the same world as a `.mcworld` (rename it to open it in the game);
    tick **Put the world in a folder inside the zip** to get a folder named after the world,

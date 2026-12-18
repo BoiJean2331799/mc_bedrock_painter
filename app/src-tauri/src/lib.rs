@@ -1146,26 +1146,31 @@ fn export_project(
     })
 }
 
-/// Exports the world as a `.mcworld` file, or as a folder when `folder` is true.
+/// Exports the world: `format` is "mcworld", "zip" (with the world in the folder
+/// `zip_folder` inside it, if given) or "folder".
 #[tauri::command]
 async fn export_world(
     app: tauri::AppHandle,
     state: State<'_, Shared>,
     path: String,
-    folder: bool,
+    format: String,
+    zip_folder: Option<String>,
 ) -> Result<ExportReport, String> {
     let state = state.inner().clone();
     background(move || {
         let start = std::time::Instant::now();
         let path = PathBuf::from(path);
         // The save dialog has already asked whether to replace an existing file.
-        if !folder && path.is_file() {
+        if format != "folder" && path.is_file() {
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
-        let target = if folder {
-            bedrock::Target::Folder(path)
-        } else {
-            bedrock::Target::Mcworld(path)
+        let target = match format.as_str() {
+            "folder" => bedrock::Target::Folder(path),
+            "zip" => bedrock::Target::Zip {
+                file: path,
+                folder: zip_folder,
+            },
+            _ => bedrock::Target::Mcworld(path),
         };
         let done = export_project(&state, &app, target)?;
         let report = done.report;

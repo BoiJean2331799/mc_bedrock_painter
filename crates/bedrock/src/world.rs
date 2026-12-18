@@ -719,7 +719,7 @@ impl World {
 }
 
 /// Zips the contents of `dir` (not the folder itself) into `file`.
-pub(crate) fn zip_folder(dir: &Path, file: &Path) -> Result<(), SaveError> {
+pub(crate) fn zip_folder(dir: &Path, file: &Path, folder: Option<&str>) -> Result<(), SaveError> {
     let mut zip = zip::ZipWriter::new(fs::File::create(file)?);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
@@ -742,6 +742,10 @@ pub(crate) fn zip_folder(dir: &Path, file: &Path) -> Result<(), SaveError> {
             .expect("inside the folder")
             .to_string_lossy()
             .replace('\\', "/");
+        let name = match folder {
+            Some(f) => format!("{f}/{name}"),
+            None => name,
+        };
         zip.start_file(name, options)?;
         zip.write_all(&fs::read(&path)?)?;
     }
@@ -1007,6 +1011,71 @@ mod tests {
         );
         assert!(!file.with_extension("mcworld-staging").exists());
         fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_zip_holds_the_same_world_as_a_mcworld_with_or_without_a_folder() {
+        use crate::stream::Target;
+        let mut w = World::new("Zip: test/world");
+        let stone = w.id(&blocks::stone());
+        w.set(0, 0, 0, stone);
+        w.set(40, 3, -20, stone);
+        // File names, with the bytes of the files that don't hold the time or the path
+        // they were written at (level.dat's last played time, LevelDB's own log).
+        let names = |file: &Path| -> Vec<(String, Vec<u8>)> {
+            let mut zip = zip::ZipArchive::new(fs::File::open(file).unwrap()).unwrap();
+            let mut out: Vec<(String, Vec<u8>)> = (0..zip.len())
+                .map(|i| {
+                    let mut f = zip.by_index(i).unwrap();
+                    let name = f.name().unwrap().to_string();
+                    let mut bytes = Vec::new();
+                    if !name.ends_with("level.dat") && !name.ends_with("db/LOG") {
+                        std::io::Read::read_to_end(&mut f, &mut bytes).unwrap();
+                    }
+                    (name, bytes)
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        let mcworld = temp("zipsame").with_extension("mcworld");
+        w.save_mcworld(&mcworld).unwrap();
+        let plain = temp("zipplain").with_extension("zip");
+        w.export(Target::Zip {
+            file: plain.clone(),
+            folder: None,
+        })
+        .unwrap();
+        assert!(
+            names(&plain) == names(&mcworld),
+            "a plain zip is the .mcworld"
+        );
+
+        let nested = temp("zipnested").with_extension("zip");
+        w.export(Target::Zip {
+            file: nested.clone(),
+            folder: Some("Zip: test/world".into()),
+        })
+        .unwrap();
+        let inside = names(&nested);
+        let expected: Vec<(String, Vec<u8>)> = names(&mcworld)
+            .into_iter()
+            .map(|(n, b)| (format!("Zip_ test_world/{n}"), b))
+            .collect();
+        assert!(inside == expected, "every file sits in the named folder");
+        for f in [&mcworld, &plain, &nested] {
+            let mut staging = f.file_name().unwrap().to_os_string();
+            staging.push("-staging");
+            assert!(!f.with_file_name(staging).exists());
+            fs::remove_file(f).unwrap();
+        }
+    }
+
+    #[test]
+    fn folder_names_lose_characters_paths_trip_on() {
+        assert_eq!(crate::safe_folder_name(" My: World? "), "My_ World_");
+        assert_eq!(crate::safe_folder_name("../.."), "_");
+        assert_eq!(crate::safe_folder_name(".."), "");
     }
 
     #[test]

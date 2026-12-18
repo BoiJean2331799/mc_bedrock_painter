@@ -160,6 +160,7 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
 .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.check[hidden] { display: none; }
 .error { color: var(--error); min-height: 1em; margin: 6px 0 0; }
 code { font-size: 12px; }
 

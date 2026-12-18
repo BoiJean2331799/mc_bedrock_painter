@@ -267,7 +267,9 @@ export const api = {
   /** Adds an add-on and returns the names of its packs. */
   addAddon: (path: string) => invoke<string[]>("add_addon", { path }),
   removePack: (index: number) => invoke<Info>("remove_pack", { index }),
-  exportWorld: (path: string, folder: boolean) => invoke<ExportReport>("export_world", { path, folder }),
+  /** `zipFolder` names a folder inside a .zip to hold the world; only for "zip". */
+  exportWorld: (path: string, format: "mcworld" | "zip" | "folder", zipFolder: string | null) =>
+    invoke<ExportReport>("export_world", { path, format, zipFolder }),
   updateWorld: (path: string) => invoke<UpdateReport>("update_world", { path }),
 };
 

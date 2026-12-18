@@ -29,6 +29,13 @@ pub enum Target {
     Folder(PathBuf),
     /// A new `.mcworld` file; it must not exist yet.
     Mcworld(PathBuf),
+    /// A new `.zip` file holding the same world as a `.mcworld`, which browsers and file
+    /// sharing keep as is. With `folder`, the world sits in a folder of that name inside
+    /// the zip, ready to unzip into a server's `worlds` folder.
+    Zip {
+        file: PathBuf,
+        folder: Option<String>,
+    },
     /// A world folder from an earlier export, rewritten where its chunks changed.
     Update(PathBuf),
 }
@@ -71,11 +78,11 @@ impl Export {
                 fs::create_dir_all(dir)?;
                 (dir.clone(), None)
             }
-            Target::Mcworld(file) => {
+            Target::Mcworld(file) | Target::Zip { file, .. } => {
                 if file.exists() {
                     return Err(SaveError::Exists(file.clone()));
                 }
-                let staging = file.with_extension("mcworld-staging");
+                let staging = staging_folder(file);
                 if staging.exists() {
                     return Err(SaveError::Exists(staging));
                 }
@@ -231,8 +238,19 @@ impl Export {
             removed,
             had_record: *had,
         });
-        if let Target::Mcworld(file) = &self.target {
-            let result = crate::world::zip_folder(&dir, file);
+        let zipped = match &self.target {
+            Target::Mcworld(file) => Some((file, None)),
+            Target::Zip { file, folder } => Some((
+                file,
+                folder
+                    .as_deref()
+                    .map(safe_folder_name)
+                    .filter(|f| !f.is_empty()),
+            )),
+            _ => None,
+        };
+        if let Some((file, folder)) = zipped {
+            let result = crate::world::zip_folder(&dir, file, folder.as_deref());
             fs::remove_dir_all(&dir)?;
             if result.is_err() {
                 let _ = fs::remove_file(file);
@@ -242,7 +260,7 @@ impl Export {
         Ok(Finished { chunks, update })
     }
 
-    /// Gives up: takes away the new folder or the `.mcworld`'s staging folder. A world
+    /// Gives up: takes away the new folder or the `.mcworld`'s or `.zip`'s staging folder. A world
     /// being updated keeps what was written to it so far, which is whole chunks only.
     pub fn abandon(mut self) {
         if let Some(db) = self.db.take() {
@@ -284,7 +302,30 @@ impl World {
 pub fn target_path(target: &Target) -> &Path {
     match target {
         Target::Folder(p) | Target::Mcworld(p) | Target::Update(p) => p,
+        Target::Zip { file, .. } => file,
     }
+}
+
+/// Where a `.mcworld` or `.zip` is put together before it is zipped: beside the file, so
+/// it is on the same disk.
+fn staging_folder(file: &Path) -> PathBuf {
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push("-staging");
+    file.with_file_name(name)
+}
+
+/// A folder name for inside a zip: the world's name without characters that a file
+/// system or the zip's paths would trip on. Empty when nothing usable is left.
+pub fn safe_folder_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    cleaned.trim().trim_matches('.').trim().to_string()
 }
 
 impl World {

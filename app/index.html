@@ -278,11 +278,15 @@
           <label class="field">Save as
             <select name="format">
               <option value="mcworld">.mcworld file</option>
+              <option value="zip">.zip file</option>
               <option value="folder">World folder (for a server)</option>
               <option value="update">Update a world folder</option>
             </select>
           </label>
         </div>
+        <label class="check" id="zip-folder-row" hidden>
+          <input type="checkbox" name="zipfolder" /> Put the world in a folder inside the zip
+        </label>
         <p class="hint" id="export-hint"></p>
         <p class="error" id="export-error"></p>
         <menu>

@@ -558,17 +558,26 @@ const formatField = () => exportForm.elements.namedItem("format") as HTMLSelectE
 // The last world folder exported or updated, offered first when updating again.
 let lastWorldFolder: string | null = null;
 
+const zipFolderField = () => exportForm.elements.namedItem("zipfolder") as HTMLInputElement;
+
 function showExportHint() {
-  const update = formatField().value === "update";
+  const format = formatField().value;
+  const update = format === "update";
+  $("zip-folder-row").hidden = format !== "zip";
   $("export-hint").innerHTML = update
     ? "Pick a world folder you exported before, where it is now (your server's <code>worlds</code> folder or a copy). Only the chunks you changed since then are rewritten, so what players built everywhere else stays. The world keeps its own name and game mode. Close the world in the game or stop the server first."
-    : formatField().value === "folder"
+    : format === "folder"
       ? "A world folder goes in your server's <code>worlds</code> folder."
-      : "A .mcworld file opens in Minecraft.";
+      : format === "zip"
+        ? zipFolderField().checked
+          ? "The world sits in a folder named after it inside the zip: unzip it into your server's <code>worlds</code> folder."
+          : "The same world as a .mcworld, in a .zip that browsers and file sharing keep as is. Rename it to .mcworld to open it in Minecraft."
+        : "A .mcworld file opens in Minecraft.";
   const button = exportForm.querySelector<HTMLButtonElement>("button.primary");
   if (button) button.textContent = update ? "Update…" : "Export…";
 }
 formatField().addEventListener("change", showExportHint);
+zipFolderField().addEventListener("change", showExportHint);
 
 function exportWorld() {
   if (!info || busy) return;
@@ -589,6 +598,7 @@ exportForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const format = formatField().value;
   const folder = format === "folder";
+  const zip = format === "zip";
   const settings = {
     ...info.settings,
     name: text(exportForm, "name") || "My world",
@@ -607,18 +617,25 @@ exportForm.addEventListener("submit", async (e) => {
     return;
   }
   const safeName = settings.name.replace(/[\\/:*?"<>|]/g, "_");
+  const ext = zip ? "zip" : "mcworld";
   let path = await save({
     title: folder ? "Name the world folder" : "Save the world",
-    defaultPath: folder ? safeName : `${safeName}.mcworld`,
-    filters: folder ? [] : [{ name: "Minecraft world", extensions: ["mcworld"] }],
+    defaultPath: folder ? safeName : `${safeName}.${ext}`,
+    filters: folder
+      ? []
+      : [{ name: zip ? "Zip file" : "Minecraft world", extensions: [ext] }],
   });
   if (!path) return;
-  if (!folder && !/\.mcworld$/i.test(path)) path += ".mcworld";
+  if (!folder && !path.toLowerCase().endsWith(`.${ext}`)) path += `.${ext}`;
   exportDialog.close();
   // The settings changed above; redraw in case the sea level or snow line moved.
   map.invalidateAll();
   const target = path;
-  const report = await withBusy("Building the world…", () => api.exportWorld(target, folder));
+  const kind = folder ? "folder" : zip ? "zip" : "mcworld";
+  const zipFolder = zip && zipFolderField().checked ? safeName : null;
+  const report = await withBusy("Building the world…", () =>
+    api.exportWorld(target, kind, zipFolder),
+  );
   if (!report) return;
   if (folder) lastWorldFolder = target;
   const [x, y, z] = report.spawn;

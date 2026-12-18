@@ -87,8 +87,11 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    move and zoom, and changes while you paint. Drag in it to turn, right-drag to move, scroll
    to zoom. It shows painted ground and trees too. **Blocks near the middle** shows the
    128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures).
-8. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
-   folder for a server, with the world name, game mode, sea level and snow line.
+8. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file, a `.zip`
+   file or a world folder for a server, with the world name, game mode, sea level and snow
+   line. A `.zip` holds the same world as a `.mcworld` (rename it to open it in the game);
+   tick **Put the world in a folder inside the zip** to get a folder named after the world,
+   ready to unzip into a server's `worlds` folder.
    **Update a world folder** goes back to a world folder you exported before (a server's
    world, or one in the game's `minecraftWorlds` folder) and rewrites only the chunks you
    changed since, so what players built everywhere else stays. Close the world or stop the
@@ -167,7 +170,7 @@ prints the image's size, bit depth and value range. `import` builds the world:
 | `--snow-line Y` | 3/4 of the way from sea to `--max-y` | Ground this high is snow |
 | `--scale F` or `--size WxH` | none | Resize first: bilinear when growing, averaging when shrinking |
 | `--blur R` | 0 | Smooth the heights; 8-bit images often need 1 or 2 to hide steps |
-| `--out DIR` or `--mcworld FILE` | `imported_world` folder | Where to save |
+| `--out DIR`, `--mcworld FILE` or `--zip FILE` (with `--zip-folder NAME` to put the world in a folder inside it) | `imported_world` folder | Where to save |
 | `--name NAME`, `--survival` | file name, creative | World name and game mode |
 
 16-bit grey PNGs give the smoothest slopes. 8-bit and colour PNGs work too; colour is read as
@@ -228,8 +231,10 @@ layer (layers will choose materials and plants later). A column can also be empt
 ## Load it on a Bedrock Dedicated Server
 
 1. Stop the server.
-2. Rename `hello.mcworld` to `hello.zip` and extract it into a new folder inside the server's
-   `worlds` folder, for example `worlds/Bedrock Painter test/`. The folder must directly hold
+2. Export with **Save as: .zip file** and **Put the world in a folder inside the zip** (or
+   `--zip hello.zip --zip-folder "Bedrock Painter test"`) and unzip it into the server's
+   `worlds` folder. A `.mcworld` works too: rename it to `.zip` and extract it into a new
+   folder inside the server's `worlds` folder, for example `worlds/Bedrock Painter test/`. The folder must directly hold
    `level.dat`, `levelname.txt` and `db`.
 3. In `server.properties`, set `level-name=Bedrock Painter test`.
 4. Start the server and join.

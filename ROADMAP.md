@@ -104,7 +104,7 @@ Ideas suggested while building, worked on after the phases above.
   and later the Scatter tool, with their own colours on the map and in the 3D view. The block
   list and states come from the block dump run in the game, which also covers the newest
   vanilla blocks. (Suggested Dec 18, 2026)
-- Export as .zip: a third choice in Export world beside .mcworld and a folder. The same world
+- **Done Dec 18, 2026.** Export as .zip: a third choice in Export world beside .mcworld and a folder. The same world
   as a .zip, which browsers and file sharing keep as is, with an option to put it in a named
   folder inside the zip, ready to unzip into a server's `worlds` folder. Renaming the .zip to
   .mcworld still opens it in the game. (Suggested Dec 18, 2026)

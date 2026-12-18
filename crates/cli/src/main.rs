@@ -1,22 +1,25 @@
 //! `bpaint`: the command-line side of mc_bedrock_painter.
 //!
 //! Commands:
-//!   bpaint hello [--out DIR | --mcworld FILE] [--chunks N] [--name NAME] [--survival]
+//!   bpaint hello [OUTPUT] [--chunks N] [--name NAME] [--survival]
 //!       Writes a small test world: grass, dirt and stone on bedrock, with one hill.
 //!   bpaint info HEIGHTMAP.png
 //!       Prints a heightmap's size, bit depth and value range.
-//!   bpaint import HEIGHTMAP.png [--out DIR | --mcworld FILE] [options]
+//!   bpaint import HEIGHTMAP.png [OUTPUT] [options]
 //!       Turns a heightmap into a world, with water up to the sea level.
 //!   bpaint island FILE.png [--size N] [--seed N]
 //!       Draws a test island heightmap.
 //!   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
 //!   bpaint project info FILE.bpaint
-//!   bpaint project export FILE.bpaint [--out DIR | --mcworld FILE]
+//!   bpaint project export FILE.bpaint [OUTPUT]
 //!   bpaint project update FILE.bpaint WORLD_FOLDER
 //!       Makes, describes and exports painter projects (the app's own file). `update`
 //!       rewrites only the chunks that changed since the world was last exported.
 //!   bpaint check DIR
 //!       Reads a world folder back and prints what it holds.
+//!
+//! OUTPUT is one of `--out DIR` (a world folder), `--mcworld FILE`, or `--zip FILE` (the
+//! same world as a .zip; add `--zip-folder NAME` to put it in a folder inside the zip).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -49,17 +52,18 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "usage:
-  bpaint hello [--out DIR | --mcworld FILE] [--chunks N] [--name NAME] [--survival]
+  bpaint hello [OUTPUT] [--chunks N] [--name NAME] [--survival]
   bpaint info HEIGHTMAP.png
-  bpaint import HEIGHTMAP.png [--out DIR | --mcworld FILE] [--name NAME] [--survival]
+  bpaint import HEIGHTMAP.png [OUTPUT] [--name NAME] [--survival]
       [--min-y Y] [--max-y Y] [--keep-range] [--sea-level Y] [--snow-line Y]
       [--scale F | --size WxH] [--blur R]
   bpaint island FILE.png [--size N] [--seed N]
   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
   bpaint project info FILE.bpaint
-  bpaint project export FILE.bpaint [--out DIR | --mcworld FILE]
+  bpaint project export FILE.bpaint [OUTPUT]
   bpaint project update FILE.bpaint WORLD_FOLDER
-  bpaint check DIR";
+  bpaint check DIR
+OUTPUT: --out DIR | --mcworld FILE | --zip FILE [--zip-folder NAME]";
 
 /// Reads `--flag value` pairs.
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -93,11 +97,18 @@ fn positional(args: &[String]) -> Option<&str> {
     None
 }
 
-/// Where to write: `--mcworld FILE`, or the folder `--out DIR` (default `default_dir`).
+/// Where to write: `--mcworld FILE`, `--zip FILE` (with `--zip-folder NAME`, the world
+/// sits in that folder inside the zip), or the folder `--out DIR` (default `default_dir`).
 fn target(args: &[String], default_dir: &str) -> Target {
-    match flag(args, "--mcworld") {
-        Some(file) => Target::Mcworld(PathBuf::from(file)),
-        None => Target::Folder(PathBuf::from(flag(args, "--out").unwrap_or(default_dir))),
+    if let Some(file) = flag(args, "--mcworld") {
+        Target::Mcworld(PathBuf::from(file))
+    } else if let Some(file) = flag(args, "--zip") {
+        Target::Zip {
+            file: PathBuf::from(file),
+            folder: flag(args, "--zip-folder").map(str::to_string),
+        }
+    } else {
+        Target::Folder(PathBuf::from(flag(args, "--out").unwrap_or(default_dir)))
     }
 }
 
@@ -105,7 +116,7 @@ fn target(args: &[String], default_dir: &str) -> Target {
 fn print_written(target: &Target, chunks: usize, start: std::time::Instant) {
     let secs = start.elapsed().as_secs_f32();
     match target {
-        Target::Mcworld(file) => {
+        Target::Mcworld(file) | Target::Zip { file, .. } => {
             println!("Wrote {} ({chunks} chunks) in {secs:.1}s", file.display())
         }
         Target::Folder(dir) => println!(
@@ -116,7 +127,7 @@ fn print_written(target: &Target, chunks: usize, start: std::time::Instant) {
     }
 }
 
-/// Saves a world built in one piece to `--mcworld FILE` or `--out DIR`.
+/// Saves a world built in one piece where [`target`] says.
 fn save(world: &World, args: &[String], default_dir: &str) -> Result<(), String> {
     let start = std::time::Instant::now();
     let target = target(args, default_dir);

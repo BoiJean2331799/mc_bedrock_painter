@@ -105,15 +105,16 @@ impl Project {
         w: usize,
         h: usize,
     ) -> Result<Vec<Option<(i32, u8)>>> {
-        // One column of border, for the slope at the edges.
-        let (bw, bh) = (w + 2, h + 2);
+        let rules = Rules::new(self.settings.sea_level, self.snow_line());
+        // A border for the slope at the edges and for water near a beach.
+        let b = rules.beach_reach.max(1) as usize;
+        let (bw, bh) = (w + 2 * b, h + 2 * b);
         let mut tops = Vec::with_capacity(bw * bh);
-        for z in z0 - 1..z0 + h as i32 + 1 {
-            for x in x0 - 1..x0 + w as i32 + 1 {
+        for z in z0 - b as i32..z0 + (h + b) as i32 {
+            for x in x0 - b as i32..x0 + (w + b) as i32 {
                 tops.push(self.top_block(x, z)?);
             }
         }
-        let rules = Rules::new(self.settings.sea_level, self.snow_line());
         let at = |i: usize, j: usize| tops[j * bw + i];
         let painted = match self.layer_id(crate::paint::TERRAIN_LAYER) {
             Some(id) => {
@@ -128,8 +129,8 @@ impl Project {
             None => vec![0; w * h],
         };
         let mut out = Vec::with_capacity(w * h);
-        for j in 1..=h {
-            for i in 1..=w {
+        for j in b..h + b {
+            for i in b..w + b {
                 out.push(at(i, j).map(|top| {
                     let slope = [at(i + 1, j), at(i - 1, j), at(i, j + 1), at(i, j - 1)]
                         .into_iter()
@@ -137,11 +138,21 @@ impl Project {
                         .map(|n| (n - top).abs())
                         .max()
                         .unwrap_or(0);
-                    let t = painted[(j - 1) * w + i - 1];
+                    let t = painted[(j - b) * w + i - b];
                     let code = if t > 0 {
                         PAINTED + t - 1
                     } else {
-                        ground_code(rules.ground(top, slope))
+                        let near_water = rules.low(top)
+                            && rules.near_water(i as i32, j as i32, |x, z| {
+                                let inside =
+                                    (0..bw as i32).contains(&x) && (0..bh as i32).contains(&z);
+                                if inside {
+                                    at(x as usize, z as usize)
+                                } else {
+                                    None
+                                }
+                            });
+                        ground_code(rules.ground(top, slope, near_water))
                     };
                     (top, code)
                 }));

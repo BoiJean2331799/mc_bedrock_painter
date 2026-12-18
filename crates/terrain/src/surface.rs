@@ -16,7 +16,7 @@ pub enum Ground {
     DeepSeabed,
     /// Under shallow water: sand.
     Seabed,
-    /// Just above the sea and not steep: sand.
+    /// Just above the sea, not steep and near water: sand.
     Beach,
     /// Grass on dirt.
     Grass,
@@ -35,8 +35,10 @@ pub struct Rules {
     pub snow_line: i32,
     /// Ground this many blocks or more above or below a neighbour is a cliff.
     pub cliff_slope: i32,
-    /// Ground up to this many blocks above the sea is beach.
+    /// Ground up to this many blocks above the sea is beach, when water is near.
     pub beach_height: i32,
+    /// How many blocks from water a beach reaches. Low land farther away stays grass.
+    pub beach_reach: i32,
     /// Water at least this deep has gravel under it instead of sand.
     pub deep_water: i32,
 }
@@ -48,13 +50,15 @@ impl Rules {
             snow_line,
             cliff_slope: 3,
             beach_height: 2,
+            beach_reach: 6,
             deep_water: 12,
         }
     }
 
     /// The kind of ground for a column whose top block is at `top`, where `slope` is the
-    /// largest height difference to the four neighbouring columns.
-    pub fn ground(&self, top: i32, slope: i32) -> Ground {
+    /// largest height difference to the four neighbouring columns and `near_water` says
+    /// whether a column under the sea lies within [`Rules::beach_reach`] blocks.
+    pub fn ground(&self, top: i32, slope: i32, near_water: bool) -> Ground {
         if top < self.sea_level {
             if self.sea_level - top >= self.deep_water {
                 Ground::DeepSeabed
@@ -63,13 +67,30 @@ impl Rules {
             }
         } else if slope >= self.cliff_slope {
             Ground::Cliff
-        } else if top <= self.sea_level + self.beach_height {
+        } else if near_water && top <= self.sea_level + self.beach_height {
             Ground::Beach
         } else if top >= self.snow_line {
             Ground::Snow
         } else {
             Ground::Grass
         }
+    }
+
+    /// Whether this column could be beach, so [`Rules::near_water`] is worth asking.
+    pub fn low(&self, top: i32) -> bool {
+        top >= self.sea_level && top <= self.sea_level + self.beach_height
+    }
+
+    /// Whether a column within [`Rules::beach_reach`] blocks of (`x`, `z`) is under the sea.
+    /// `top` gives a column's top block, or `None` where there is no ground.
+    pub fn near_water(&self, x: i32, z: i32, top: impl Fn(i32, i32) -> Option<i32>) -> bool {
+        let r = self.beach_reach;
+        (-r..=r).any(|dz| {
+            (-r..=r).any(|dx| {
+                dx * dx + dz * dz <= r * r
+                    && top(x + dx, z + dz).is_some_and(|t| t < self.sea_level)
+            })
+        })
     }
 }
 
@@ -145,19 +166,24 @@ mod tests {
     #[test]
     fn rules_pick_the_ground() {
         let r = Rules::new(62, 120);
-        assert_eq!(r.ground(40, 0), Ground::DeepSeabed);
-        assert_eq!(r.ground(55, 0), Ground::Seabed);
+        assert_eq!(r.ground(40, 0, true), Ground::DeepSeabed);
+        assert_eq!(r.ground(55, 0, true), Ground::Seabed);
         assert_eq!(
-            r.ground(61, 5),
+            r.ground(61, 5, true),
             Ground::Seabed,
             "underwater slopes stay sand"
         );
-        assert_eq!(r.ground(62, 0), Ground::Beach);
-        assert_eq!(r.ground(64, 1), Ground::Beach);
-        assert_eq!(r.ground(65, 2), Ground::Grass);
-        assert_eq!(r.ground(80, 3), Ground::Cliff);
-        assert_eq!(r.ground(130, 0), Ground::Snow);
-        assert_eq!(r.ground(130, 6), Ground::Cliff);
+        assert_eq!(r.ground(62, 0, true), Ground::Beach);
+        assert_eq!(r.ground(64, 1, true), Ground::Beach);
+        assert_eq!(
+            r.ground(64, 1, false),
+            Ground::Grass,
+            "no water near: grass"
+        );
+        assert_eq!(r.ground(65, 2, true), Ground::Grass);
+        assert_eq!(r.ground(80, 3, true), Ground::Cliff);
+        assert_eq!(r.ground(130, 0, true), Ground::Snow);
+        assert_eq!(r.ground(130, 6, true), Ground::Cliff);
     }
 
     #[test]

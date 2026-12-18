@@ -90,3 +90,9 @@ Ideas suggested while building, worked on after the phases above.
   it shows blocks. Bedrock only makes its own caves in chunks it generates, so a painted world
   has none today. Fits with task 35 (cave and overhang volume layers), which sculpts caves by
   hand. (Suggested Dec 17, 2026)
+- Density control and scattered objects: a Density setting for the Trees tool (and any layer
+  painted the same way), so a stroke paints up to the amount you pick (sparse woods, thick
+  forest) instead of always building up to full, and a higher top end for jungles. Plus a
+  Scatter tool that sprinkles small objects with the same density brush: stones and boulders
+  of a few sizes, moss or cobblestone patches, fallen logs, bushes, and later any custom
+  structure from phase 8 (random turn, set on the ground the same way). (Suggested Dec 17, 2026)

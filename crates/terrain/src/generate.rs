@@ -245,7 +245,11 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
             .map(|n| (n.clamp(MIN_Y + 1, MAX_Y) - top).abs())
             .max()
             .unwrap_or(0);
-        Some((top, rules.ground(top, slope)))
+        let near_water = rules.low(top)
+            && rules.near_water(px, pz, |x, z| {
+                grid.at(x, z).map(|t| t.clamp(MIN_Y + 1, MAX_Y))
+            });
+        Some((top, rules.ground(top, slope, near_water)))
     };
 
     let chunk_range = |start: i32, len: i32| (start >> 4)..=((start + len - 1) >> 4);
@@ -373,6 +377,18 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
                             if part.log {
                                 if here == 0 || painted.trees.iter().any(|t| t.1 == here) {
                                     chunk.set(lx, y, lz, log);
+                                }
+                                // A wide trunk on a slope: where its own column's ground is
+                                // lower, the log goes on down to it, so no trunk floats.
+                                if part.dy == 1
+                                    && (part.dx, part.dz) != (0, 0)
+                                    && let Some((own, _)) = ground_at(x - x0, z - z0)
+                                {
+                                    for y in (own + 1).max(settings.sea_level)..y {
+                                        if chunk.get(lx, y, lz) == 0 {
+                                            chunk.set(lx, y, lz, log);
+                                        }
+                                    }
                                 }
                             } else if here == 0 {
                                 chunk.set(lx, y, lz, leaves);
@@ -557,6 +573,64 @@ mod tests {
         assert!(sx.abs() <= 2 && sz.abs() <= 2, "{:?}", report.spawn);
         assert!(sy > 62);
         assert_eq!(world.top_y(sx, sz), Some(sy - 1));
+    }
+
+    #[test]
+    fn low_land_is_beach_only_near_water() {
+        // 48 x 48 of flat land at y 64, two above the sea at 62, with a pond in one corner.
+        let (w, h) = (48usize, 48usize);
+        let mut heights = vec![64; w * h];
+        for z in 0..4 {
+            for x in 0..4 {
+                heights[z * w + x] = 58;
+            }
+        }
+        let grid = Grid {
+            width: w,
+            height: h,
+            x0: 0,
+            z0: 0,
+            heights,
+            ..Grid::default()
+        };
+        let (mut world, _) = generate_grid(&grid, &Settings::default()).unwrap();
+        let sand = world.id(&blocks::sand());
+        let grass = world.id(&blocks::grass_block());
+        let water = world.id(&blocks::water());
+        assert_eq!(world.get(2, 62, 2), water, "the pond is full");
+        assert_eq!(world.get(6, 64, 2), sand, "beach beside the pond");
+        assert_eq!(world.get(30, 64, 30), grass, "grass far from water");
+    }
+
+    #[test]
+    fn wide_trunks_reach_the_ground_on_slopes() {
+        // A slope falling one block every column along x, full of dark oaks (2 x 2 trunks).
+        let (w, h) = (48usize, 48usize);
+        let grid = Grid {
+            width: w,
+            height: h,
+            x0: 0,
+            z0: 0,
+            heights: (0..w * h).map(|i| 110 - (i % w) as i32).collect(),
+            features: vec![(Feature::DarkOak, vec![255; w * h])],
+            ..Grid::default()
+        };
+        let (mut world, report) = generate_grid(&grid, &Settings::default()).unwrap();
+        assert!(report.trees > 5, "{report:?}");
+        let log = paint::Blocks::register(&mut world)
+            .log_and_leaves(Feature::DarkOak)
+            .0;
+        let mut checked = 0;
+        for z in 0..h as i32 {
+            for x in 0..w as i32 {
+                let lowest = (60..130).find(|&y| world.get(x, y, z) == log);
+                if let Some(y) = lowest {
+                    assert_ne!(world.get(x, y - 1, z), 0, "log floating at {x} {y} {z}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 20);
     }
 
     #[test]

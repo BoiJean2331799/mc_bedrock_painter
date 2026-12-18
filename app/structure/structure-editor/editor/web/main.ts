@@ -290,7 +290,11 @@ $<HTMLInputElement>('openFile').addEventListener('change', async e => {
 const claudeDownloads: Promise<any> = Promise.resolve((globalThis as any).claude?.use?.('downloads') ?? null).catch(() => null);
 // Inside Bedrock Painter the app sets `bedrockPainter`: saving goes through its save dialog.
 const painter = (globalThis as any).bedrockPainter as
-  | { save(name: string, data: Uint8Array): Promise<string | null>; toMap(name: string, data: Uint8Array): Promise<string> }
+  | {
+      save(name: string, data: Uint8Array): Promise<string | null>;
+      toMap(name: string, data: Uint8Array): Promise<string>;
+      downloadTextures?(onProgress: (done: number, total: number) => void): Promise<Uint8Array>;
+    }
   | undefined;
 async function download(name: string, data: Uint8Array) {
   if (painter) {
@@ -423,6 +427,36 @@ async function choosePack(get: () => Promise<Map<string, () => Promise<Uint8Arra
     st.className = 'warn';
     st.textContent = 'Could not read that pack: ' + (e as Error).message;
   } finally { bar.hidden = true; }
+}
+// Inside Bedrock Painter the app can fetch Mojang's vanilla textures itself, so nothing has to
+// be found on the computer.
+if (painter?.downloadTextures) {
+  const get = painter.downloadTextures;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn primary small';
+  btn.textContent = 'Download textures';
+  $('packButtons').prepend(btn);
+  $('packZip').parentElement!.classList.remove('primary');
+  $('packNeeded').firstElementChild!.textContent =
+    "Download textures gets the block pictures from Minecraft's official vanilla pack, from Mojang's bedrock-samples on GitHub (about 1.5 MB). It only happens once: the editor remembers them. You can also choose your own copy of the pack.";
+  btn.addEventListener('click', async () => {
+    const st = $('packStatus'), bar = $<HTMLProgressElement>('packProgress');
+    btn.disabled = true;
+    st.className = 'mut'; st.textContent = 'Downloading the textures from Mojang…';
+    bar.hidden = false; bar.value = 0;
+    try {
+      const zip = await get((done, total) => {
+        bar.value = done / Math.max(1, total);
+        st.textContent = `Downloading the textures from Mojang: ${n(done)} of ${n(total)}…`;
+      });
+      st.textContent = 'Reading the textures…'; bar.value = 0;
+      packReady(await loadPack(await filesFromZip(zip), f => { bar.value = f; }), 'Textures downloaded');
+    } catch (e) {
+      st.className = 'warn';
+      st.textContent = `Could not download the textures: ${(e as Error)?.message ?? e}. Check the internet connection and try again, or choose your own copy of the pack.`;
+    } finally { bar.hidden = true; btn.disabled = false; }
+  });
 }
 $<HTMLInputElement>('packZip').addEventListener('change', e => {
   const f = (e.target as HTMLInputElement).files?.[0];
@@ -1257,7 +1291,7 @@ async function start() {
   try {
     const l = await rememberedPack(f => { bar.value = f; });
     if (l) packReady(l, 'Pack ready');
-    else { st.textContent = ''; msg.firstElementChild!.textContent = 'Choose your vanilla resource pack under Files to start.'; showTab('Files'); }
+    else { st.textContent = ''; msg.firstElementChild!.textContent = painter?.downloadTextures ? 'Press Download textures under Files to start.' : 'Choose your vanilla resource pack under Files to start.'; showTab('Files'); }
   } catch (e) {
     st.className = 'warn';
     st.textContent = 'The remembered pack could not be read, so please choose it again. ' + (e as Error).message;

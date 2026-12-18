@@ -2,6 +2,8 @@
 //! new, open, save, map pictures, brush dabs, undo, redo and export. Slow work (import,
 //! save, export) runs on a background thread so the window stays responsive.
 
+mod textures;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -1053,6 +1055,25 @@ fn open_structure_editor(app: tauri::AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// Downloads the vanilla block textures for the structure editor from Mojang's own
+/// bedrock-samples repository, as a zip laid out like the pack. `on_progress` gets the
+/// pictures done and the pictures to do.
+#[tauri::command]
+async fn download_textures(
+    on_progress: tauri::ipc::Channel<(usize, usize)>,
+) -> Result<Response, String> {
+    let zip = background(move || {
+        textures::download(|done, total| {
+            // Every 20 pictures is plenty for a progress bar.
+            if done % 20 == 0 || done == total {
+                let _ = on_progress.send((done, total));
+            }
+        })
+    })
+    .await?;
+    Ok(Response::new(zip))
+}
+
 /// Saves a file from the structure editor where the user picks in the save dialog.
 /// Returns the file's name, or nothing when the dialog was cancelled.
 #[tauri::command]
@@ -1540,6 +1561,7 @@ pub fn run() {
             import_structure,
             open_structure_editor,
             save_editor_file,
+            download_textures,
             structure_from_editor,
             structures,
             remove_structure,

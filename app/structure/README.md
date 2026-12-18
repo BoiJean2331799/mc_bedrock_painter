@@ -24,4 +24,7 @@ stand-alone converter from:
 - Generated Minecraft data from [misode/mcmeta](https://github.com/misode/mcmeta) (Java block
   entities).
 
-No Mojang textures are included: the editor reads the user's own vanilla resource pack.
+No Mojang textures are included. In the app, **Download textures** fetches the vanilla pack's
+`blocks.json`, `terrain_texture.json` and block pictures from Mojang's bedrock-samples
+repository on GitHub when the user asks (`src-tauri/src/textures.rs`), and the editor
+remembers them; the user can also pick their own copy of the pack.

@@ -158,7 +158,19 @@ Ideas suggested while building, worked on after the phases above.
   with the map (up to about 1000 blocks), stand on raised ground, and get spurs and gullies so
   their sides stay steep. New > Generate has two new sliders: **Mountain size** (small to
   huge) and **Mountain shape** (round, sharp ridges, jagged). (Suggested Dec 18, 2026)
+- **Done Dec 18, 2026.** Steeper mountains: they still came out as long gentle slopes
+  (about 15 degrees on a 4096 map). Each mountain now keeps its size (about 230 blocks) on
+  any map with straight, steep sides up to a sharp crest, and craggy or jagged shapes add
+  cliffs with ledges between them. Mountain sides are now about 45 degrees on 1024 and 4096
+  maps. (Asked Dec 18, 2026, with a screenshot)
 - Custom trees and scatter objects with variants: in Trees and Scatter, add your own trees or
   objects from .mcstructure files, set how dense they get, and import several variants of
   one kind (several oaks, several stones) that are mixed while painting, with a slider per
   variant for how often it is picked. (Suggested Dec 18, 2026)
+- Easier-to-see brush highlight for Trees, Scatter, Caves and Resources: the painted areas
+  are hard to tell apart on the map. (Suggested Dec 18, 2026)
+- Paint presets: one brush that paints a mix at once, such as a ground type, a biome, trees
+  and scatter, saved as a preset to pick again. (Suggested Dec 18, 2026)
+- Recheck resource amounts against Bedrock's own: at 100% ores, diorite, granite and
+  andesite pockets and amethyst geodes still feel more common than in a vanilla world.
+  (Suggested Dec 18, 2026)

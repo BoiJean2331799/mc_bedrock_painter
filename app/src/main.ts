@@ -556,7 +556,7 @@ $("gen-peaks").addEventListener("input", () => {
 });
 /** Words for the mountain size and shape sliders, from their 0 to 100 value. */
 function mountainSizeWord(v: number): string {
-  return v < 20 ? "Small" : v < 40 ? "Smaller" : v <= 60 ? "Fits the map" : v <= 80 ? "Bigger" : "Huge";
+  return v < 20 ? "Small" : v < 40 ? "Smaller" : v <= 60 ? "Usual" : v <= 80 ? "Bigger" : "Huge";
 }
 function mountainShapeWord(v: number): string {
   return v < 20 ? "Round" : v < 40 ? "Rounded ridges" : v <= 60 ? "Sharp ridges" : v <= 80 ? "Craggy" : "Jagged";

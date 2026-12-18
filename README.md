@@ -34,9 +34,10 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    land of the same kind), roughness, how much the mountains rise (**Mountains**), how wide
    they are (**Mountain size**), their shape from round to jagged (**Mountain shape**), size,
    lowest and highest y and sea level. A small picture shows the land as you change them.
-   Small hills keep their size in blocks. Mountains grow with the map (up to about 1000
-   blocks across) and stand on raised ground, with spurs and gullies down their sides, so a
-   4096 map keeps tall, steep mountains; move Mountain size left for more, smaller ranges.
+   Hills and single mountains keep their size in blocks (about 230 across), so their sides
+   stay near 45 degrees on any map, with sharp ridges, cliffs and ledges when the shape is
+   craggy or jagged; big maps get longer ranges standing on raised ground. Move Mountain
+   size left for smaller, steeper mountains.
    Islands and continents always
    fade into shallow sea before the map's edge, so no coast is cut off by the border.
 2. Paint with the left mouse button. Hold it still to keep working.

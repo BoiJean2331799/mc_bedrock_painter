@@ -221,7 +221,7 @@
                 <input name="roughness" id="gen-rough" type="range" min="0" max="100" value="50" /></label>
               <label class="slider"><span>Mountains <output id="gen-peaks-out">60</output></span>
                 <input name="mountains" id="gen-peaks" type="range" min="0" max="100" value="60" /></label>
-              <label class="slider" title="How wide each mountain range is. In the middle, ranges grow with the map, so a big map gets big ranges."><span>Mountain size <output id="gen-size-out">Fits the map</output></span>
+              <label class="slider" title="How wide each mountain is. Smaller mountains are steeper."><span>Mountain size <output id="gen-size-out">Usual</output></span>
                 <input name="mountain_size" id="gen-size" type="range" min="0" max="100" value="50" /></label>
               <label class="slider" title="Round, gentle mountains on the left; sharp ridges in the middle; jagged peaks and crags on the right."><span>Mountain shape <output id="gen-shape-out">Sharp ridges</output></span>
                 <input name="mountain_shape" id="gen-shape" type="range" min="0" max="100" value="50" /></label>
@@ -234,7 +234,7 @@
             <label class="field">Highest y <input name="gen_max" type="number" value="256" /></label>
             <label class="field">Sea level <input name="gen_sea" type="number" value="62" /></label>
           </div>
-          <p class="hint">Each pattern number gives other land of the same kind. Small hills keep their size on any map; mountains grow with the map unless you move Mountain size.</p>
+          <p class="hint">Each pattern number gives other land of the same kind. Hills and mountains keep their size on any map, so they stay steep on big maps; big maps get longer ranges.</p>
         </fieldset>
 
         <fieldset id="flat-fields" hidden>

@@ -65,9 +65,8 @@ pub struct Landscape {
     /// How much of the land rises into mountains and how close their peaks come to
     /// `max_y`, 0 (low hills only) to 1 (big ranges).
     pub mountains: f32,
-    /// How wide the mountains are, 0 (small, about a third of the usual) to 1 (huge, about
-    /// three times the usual). At 0.5 they grow with the map, so a big map gets big ranges
-    /// instead of many small ones.
+    /// How wide each mountain is, 0 (small and steepest, about 170 blocks) through 0.5
+    /// (about 230) to 1 (huge, about 400). Whole ranges grow with the map whatever this is.
     pub mountain_size: f32,
     /// The mountains' shape, 0 (round, gentle tops) through 0.5 (sharp ridges) to 1 (jagged
     /// peaks with steep crags).
@@ -101,8 +100,14 @@ fn usual_range(side: f32) -> f32 {
     (side * 0.45).clamp(400.0, 1000.0)
 }
 
-/// Blocks across the spurs and gullies on a mountain's sides, the same on any map.
-const SPURS: f32 = 220.0;
+/// Blocks across one mountain at the middle mountain size.
+const PEAK: f32 = 230.0;
+/// How sharp ridges are: above 1 the sides get steeper towards the top.
+const RIDGE_POWER: f32 = 1.4;
+const RIDGE_LIFT: f32 = 1.25;
+/// Ledges from the sea to the highest peak, and how strongly heights bend into them.
+const BANDS: f32 = 11.0;
+const CLIFFS: f32 = 0.75;
 
 impl Landscape {
     pub fn check(&self) -> Result<(), String> {
@@ -146,28 +151,55 @@ impl Landscape {
         usual_range(side) * 2f32.powf((self.mountain_size.clamp(0.0, 1.0) - 0.5) * 3.0)
     }
 
+    /// Blocks across one mountain, from `mountain_size`: about 300 at the middle size,
+    /// whatever the map's size, so mountain sides stay steep on big maps too.
+    pub fn peak_size(&self) -> f32 {
+        PEAK * 2f32.powf((self.mountain_size.clamp(0.0, 1.0) - 0.5) * 1.6)
+    }
+
     /// Mountains: 0 in the valleys, about 1 on the highest peaks, in the shape that
-    /// `mountain_shape` asks for.
+    /// `mountain_shape` asks for. `size` is how far apart whole ranges are; each peak is
+    /// [`Landscape::peak_size`] across.
     fn ranges(&self, x: f32, z: f32, size: f32) -> f32 {
         let seed = self.seed;
-        let r = ridged(x / size, z / size, seed ^ 0x99);
-        let ridges = r.powf(2.5) * 1.25;
+        let p = self.peak_size();
+        // Bent a little, so ridges wander instead of running straight.
+        let bx = x + 0.35 * p * fbm(x / p * 0.6, z / p * 0.6, seed ^ 0xa1, 3);
+        let bz = z + 0.35 * p * fbm(x / p * 0.6, z / p * 0.6, seed ^ 0xa2, 3);
+        let r = sharp(bx / p, bz / p, seed ^ 0x99);
+        let ridges = r.powf(RIDGE_POWER) * RIDGE_LIFT;
         let shape = self.mountain_shape.clamp(0.0, 1.0) * 2.0;
         let body = if shape < 1.0 {
             // Round mountains: broad domes with soft tops, from smooth noise.
-            let n = fbm(x / size * 0.8, z / size * 0.8, seed ^ 0x9a, 5);
+            let n = fbm(x / p * 0.8, z / p * 0.8, seed ^ 0x9a, 5);
             let domes = smoothstep(-0.3, 0.6, n).powf(1.4) * 1.1;
             domes + (ridges - domes) * shape
         } else {
             // Jagged: higher, narrower peaks, with crags a quarter the size on top.
-            let crags = ridged(x * 4.0 / size, z * 4.0 / size, seed ^ 0x9c);
-            let jagged = r.powf(3.5) * 1.35 + 0.25 * crags * r;
+            let crags = ridged(bx * 4.0 / p, bz * 4.0 / p, seed ^ 0x9c);
+            let jagged = r.powf(RIDGE_POWER + 0.4) * (RIDGE_LIFT + 0.05) + 0.2 * crags * r;
             ridges + (jagged - ridges) * (shape - 1.0)
         };
-        // Spurs and gullies down the sides, so a mountain stays steep and broken up
-        // however wide it is. Round mountains get few.
-        let spurs = ridged(x / SPURS, z / SPURS, seed ^ 0x9d) - 0.35;
-        body + 0.3 * shape.min(1.5) * body.min(1.0) * spurs
+        // Some peaks stand taller than others, in groups as far apart as whole ranges.
+        let tall = 0.5 + 0.35 * smoothstep(-0.4, 0.4, fbm(x / size, z / size, seed ^ 0x9f, 3));
+        body * tall
+    }
+
+    /// Bends heights inside the mountains into ledges and steep faces between them,
+    /// stronger the more jagged the shape: `e` is the height, `m` how much of it is
+    /// mountain, 0 to 1.
+    fn cliffs(&self, x: f32, z: f32, e: f32, m: f32) -> f32 {
+        let shape = self.mountain_shape.clamp(0.0, 1.0);
+        let k = m.clamp(0.0, 1.0) * CLIFFS * smoothstep(0.5, 1.0, shape);
+        if k <= 0.0 || e <= 0.0 {
+            return e;
+        }
+        // Ledges wander up and down a little so they don't follow the contours exactly.
+        let t = e * BANDS + 0.7 * fbm(x / 90.0, z / 90.0, self.seed ^ 0xc1, 3);
+        let f = t - t.floor();
+        let stepped = (t.floor() + 0.35 * f + 0.65 * smoothstep(0.15, 0.75, f)) / BANDS;
+        let shifted = stepped - 0.7 * fbm(x / 90.0, z / 90.0, self.seed ^ 0xc1, 3) / BANDS;
+        e + (shifted - e) * k
     }
 
     /// Land is above 0 (1 is the highest peak), sea below it (-1 is the deepest sea).
@@ -208,7 +240,8 @@ impl Landscape {
             let low = inland.min(0.5) * 0.3;
             let rise = smoothstep(0.02, 0.35, inland) * zone;
             let base = 0.04 + 0.22 * peaks * massif;
-            low + rise * (base + (0.15 + 0.95 * peaks) * range) + bumps * 0.5
+            let e = low + rise * (base + (0.15 + 0.95 * peaks) * range) + bumps * 0.5;
+            self.cliffs(x, z, e, rise * range * 2.0)
         };
 
         match self.kind {
@@ -244,7 +277,8 @@ impl Landscape {
             }
             Kind::Mountains => {
                 let valleys = 0.03 + 0.12 * big(2.0, 0x14) + 0.2 * peaks * massif;
-                valleys + (0.3 + 0.95 * peaks) * range + bumps * 1.3
+                let e = valleys + (0.3 + 0.95 * peaks) * range + bumps * 1.3;
+                self.cliffs(x, z, e, range * 2.0)
             }
             Kind::Hills => {
                 let e = 0.12
@@ -337,6 +371,25 @@ fn ridged(x: f32, z: f32, seed: u32) -> f32 {
     sum / total
 }
 
+/// Mountain ridges: straight, steep sides up to a sharp crest, with smaller ridges and
+/// gullies on them. 0 in the valleys to about 1 on the crests.
+fn sharp(x: f32, z: f32, seed: u32) -> f32 {
+    let n = gradient(x, z, seed) * 1.5;
+    let first = (1.0 - n.abs()).max(0.0);
+    let (mut sum, mut amp, mut total, mut weight) = (first, 0.45, 1.0, first);
+    let (mut x, mut z) = turn(x * 2.1, z * 2.1);
+    for layer in 1..6 {
+        let n = gradient(x, z, seed.wrapping_add(layer * 7919)) * 1.4;
+        let r = (1.0 - n.abs()).max(0.0).powi(2) * weight;
+        weight = (r * 1.6).clamp(0.0, 1.0);
+        sum += r * amp;
+        total += amp;
+        amp *= 0.45;
+        (x, z) = turn(x * 2.1, z * 2.1);
+    }
+    sum / total * 1.25
+}
+
 /// A turn of about 37 degrees.
 fn turn(x: f32, z: f32) -> (f32, f32) {
     const C: f32 = 0.8;
@@ -371,10 +424,10 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 /// Leaves heights up to 0.8 alone and bends the rest so they come close to 1 without
 /// piling up flat against it.
 fn soft_top(e: f32) -> f32 {
-    if e <= 0.8 {
+    if e <= 0.9 {
         e
     } else {
-        0.8 + 0.2 * ((e - 0.8) / 0.2).tanh()
+        0.9 + 0.1 * ((e - 0.9) / 0.1).tanh()
     }
 }
 
@@ -524,69 +577,68 @@ mod tests {
         assert_eq!(Kind::from_name("moon"), None);
     }
 
-    /// Share of land columns in a 256 x 256 block window round the map's highest point
-    /// that are steeper than 45 degrees, and the share above y 180.
-    fn steep_and_high(l: &Landscape) -> (f32, f32) {
-        let (pw, _, h) = l.preview(128);
-        let (i, _) = h
-            .iter()
-            .enumerate()
-            .fold((0, f32::MIN), |b, (i, &y)| if y > b.1 { (i, y) } else { b });
-        let step = l.width as f32 / pw as f32;
-        let (cx, cz) = ((i % pw) as f32 * step, (i / pw) as f32 * step);
-        let (mut steep, mut high, mut n) = (0, 0, 0);
-        for z in (0..256).step_by(2) {
-            for x in (0..256).step_by(2) {
-                let fx = (cx - 128.0 + x as f32).clamp(1.0, l.width as f32 - 2.0);
-                let fz = (cz - 128.0 + z as f32).clamp(1.0, l.length as f32 - 2.0);
+    /// Over the mountains (land above y 110): the middle slope in degrees, the share
+    /// steeper than 60 degrees and the share above y 180.
+    fn steepness(l: &Landscape) -> (f32, f32, f32) {
+        let step = (l.width / 160).max(1);
+        let (mut slopes, mut high) = (Vec::new(), 0);
+        for z in (2..l.length - 2).step_by(step) {
+            for x in (2..l.width - 2).step_by(step) {
+                let (fx, fz) = (x as f32 + 0.5, z as f32 + 0.5);
                 let y = l.height(fx, fz);
-                if y < 64.0 {
+                if y < 110.0 {
                     continue;
                 }
                 let gx = (l.height(fx + 1.0, fz) - l.height(fx - 1.0, fz)) / 2.0;
                 let gz = (l.height(fx, fz + 1.0) - l.height(fx, fz - 1.0)) / 2.0;
-                steep += usize::from(gx.hypot(gz) > 1.0);
+                slopes.push(gx.hypot(gz).atan().to_degrees());
                 high += usize::from(y > 180.0);
-                n += 1;
             }
         }
-        (steep as f32 / n as f32, high as f32 / n as f32)
+        slopes.sort_by(f32::total_cmp);
+        let n = slopes.len() as f32;
+        let cliffs = slopes.iter().filter(|&&d| d > 60.0).count() as f32;
+        (slopes[slopes.len() / 2], cliffs / n, high as f32 / n)
     }
 
     #[test]
-    fn big_maps_keep_tall_steep_mountains_and_the_sliders_change_them() {
+    fn mountains_are_steep_on_any_map_and_the_sliders_change_them() {
         let big = Landscape {
             width: 4096,
             length: 4096,
             ..Landscape::default()
         };
-        let (steep, high) = steep_and_high(&big);
-        assert!(steep > 0.15, "steep {steep}");
-        assert!(high > 0.2, "high {high}");
-        // Mountains grow with the map, up to a limit.
+        // Mountain sides are about 45 degrees on small and big maps alike, with cliffs.
+        let usual = Landscape::default();
+        for l in [&usual, &big] {
+            let (middle, cliffs, high) = steepness(l);
+            assert!(middle > 40.0, "{} middle {middle}", l.width);
+            assert!(cliffs > 0.15, "{} cliffs {cliffs}", l.width);
+            assert!(high > 0.15, "{} high {high}", l.width);
+        }
+        // Ranges grow with the map, up to a limit; single mountains don't.
         assert!(big.range_size() > make(Kind::Island).range_size() * 1.8);
-        let smaller = Landscape {
-            mountain_size: 0.2,
+        assert_eq!(big.peak_size(), make(Kind::Island).peak_size());
+        let small = Landscape {
+            mountain_size: 0.1,
             ..big.clone()
         };
-        assert!(smaller.range_size() < big.range_size() * 0.6);
-        let (steep_small, _) = steep_and_high(&smaller);
-        assert!(steep_small > steep, "{steep_small} vs {steep}");
-        // Round mountains are gentler than jagged ones.
-        let round = steep_and_high(&Landscape {
-            mountain_shape: 0.0,
+        let huge = Landscape {
+            mountain_size: 0.9,
             ..big.clone()
-        })
-        .0;
-        let jagged = steep_and_high(&Landscape {
-            mountain_shape: 1.0,
-            ..big.clone()
-        })
-        .0;
-        assert!(
-            round < steep && steep <= jagged + 0.02,
-            "{round} {steep} {jagged}"
-        );
+        };
+        assert!(small.peak_size() < big.peak_size() * 0.7);
+        assert!(steepness(&small).0 > steepness(&huge).0 + 5.0);
+        // Round mountains are gentler, jagged ones have the most cliffs.
+        let at = |shape: f32| {
+            steepness(&Landscape {
+                mountain_shape: shape,
+                ..big.clone()
+            })
+        };
+        let (round, sharp, jagged) = (at(0.0), at(0.5), at(1.0));
+        assert!(round.0 + 10.0 < sharp.0, "{round:?} {sharp:?}");
+        assert!(jagged.1 > sharp.1 + 0.03, "{sharp:?} {jagged:?}");
         assert!(
             Landscape {
                 mountain_shape: 1.5,

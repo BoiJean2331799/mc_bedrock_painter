@@ -175,6 +175,11 @@ Ideas suggested while building, worked on after the phases above.
   (trees green, scatter orange, caves purple, resources gold or purple) with a light edge.
 - Paint presets: one brush that paints a mix at once, such as a ground type, a biome, trees
   and scatter, saved as a preset to pick again. (Suggested Dec 18, 2026)
-- Recheck resource amounts against Bedrock's own: at 100% ores, diorite, granite and
+- **Done Dec 18, 2026.** Recheck resource amounts against Bedrock's own: at 100% ores, diorite, granite and
   andesite pockets and amethyst geodes still feel more common than in a vanilla world.
-  (Suggested Dec 18, 2026)
+  (Suggested Dec 18, 2026) Checked against the Minecraft Wiki's ore tables: the veins per
+  chunk, sizes and heights already matched, as did stone pockets and geodes (one in 24
+  chunks). What was missing is the game's rule that some ores next to air are left out
+  (most diamonds, lapis, gold and low coal), so cave walls showed far more ore than in
+  vanilla. Added that, the missing diamond rows, Bedrock's iron vein size and its extra
+  mountain coal.

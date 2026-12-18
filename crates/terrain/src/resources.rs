@@ -197,6 +197,11 @@ struct Placement {
     /// About how many blocks a vein holds.
     size: u32,
     spread: Spread,
+    /// The chance that a block of the vein next to air (a cave, a cliff) is left out, as in
+    /// the game: 1 means the vein only shows where it is buried.
+    discard: f32,
+    /// Only under mountains, like the game's mountain biomes.
+    mountains: bool,
 }
 
 const fn p(what: Resource, count: f32, size: u32, spread: Spread) -> Placement {
@@ -205,11 +210,28 @@ const fn p(what: Resource, count: f32, size: u32, spread: Spread) -> Placement {
         count,
         size,
         spread,
+        discard: 0.0,
+        mountains: false,
     }
 }
 
-/// The game's own placements (1.18 and later), stone pockets first so ores go into them.
-const PLACEMENTS: [Placement; 25] = {
+impl Placement {
+    /// Left out where it touches air this often.
+    const fn hidden(self, discard: f32) -> Placement {
+        Placement { discard, ..self }
+    }
+
+    const fn in_mountains(self) -> Placement {
+        Placement {
+            mountains: true,
+            ..self
+        }
+    }
+}
+
+/// The game's own placements (1.18 and later, Bedrock's where it differs from Java), stone
+/// pockets first so ores go into them. Numbers from the Minecraft Wiki's ore tables.
+const PLACEMENTS: [Placement; 27] = {
     use Resource::*;
     use Spread::*;
     [
@@ -223,21 +245,24 @@ const PLACEMENTS: [Placement; 25] = {
         p(Andesite, 1.0 / 6.0, 64, Even(64, 128)),
         p(Tuff, 2.0, 64, Even(MIN_Y, 0)),
         p(Coal, 30.0, 17, Even(136, 320)),
-        p(Coal, 20.0, 17, Middle(0, 192)),
+        p(Coal, 20.0, 17, Middle(0, 192)).hidden(0.5),
+        // Bedrock only: more coal high up in mountains.
+        p(Coal, 20.0, 17, Even(128, 156)).in_mountains(),
         p(Iron, 90.0, 9, Middle(80, 384)),
-        p(Iron, 10.0, 9, Middle(-24, 56)),
+        p(Iron, 10.0, 10, Middle(-24, 56)),
         p(Iron, 10.0, 4, Even(MIN_Y, 72)),
         p(Copper, 16.0, 10, Middle(-16, 112)),
-        p(Gold, 4.0, 9, Middle(-64, 32)),
-        p(Gold, 0.5, 9, Even(-64, -48)),
+        p(Gold, 4.0, 9, Middle(-64, 32)).hidden(0.5),
+        p(Gold, 0.5, 9, Even(-64, -48)).hidden(0.5),
         p(Redstone, 4.0, 8, Even(MIN_Y, 15)),
         p(Redstone, 8.0, 8, Middle(-96, -32)),
         p(Lapis, 2.0, 7, Middle(-32, 32)),
-        p(Lapis, 4.0, 7, Even(MIN_Y, 64)),
-        p(Diamond, 7.0, 4, Middle(-144, 16)),
-        p(Diamond, 2.0, 8, Middle(-144, 16)),
-        p(Diamond, 1.0 / 9.0, 12, Middle(-144, 16)),
-        p(Emerald, 100.0, 3, Middle(-16, 480)),
+        p(Lapis, 4.0, 7, Even(MIN_Y, 64)).hidden(1.0),
+        p(Diamond, 7.0, 4, Middle(-144, 16)).hidden(0.5),
+        p(Diamond, 1.0 / 9.0, 12, Middle(-144, 16)).hidden(0.7),
+        p(Diamond, 4.0, 8, Middle(-144, 16)).hidden(1.0),
+        p(Diamond, 2.0, 8, Even(MIN_Y, -4)).hidden(0.5),
+        p(Emerald, 100.0, 3, Middle(-16, 480)).in_mountains(),
     ]
 };
 
@@ -455,7 +480,7 @@ pub fn place(
                     let Some(ground) = top(x, z) else {
                         continue;
                     };
-                    if pl.what == Resource::Emerald && ground < sea_level + EMERALD_ABOVE_SEA {
+                    if pl.mountains && ground < sea_level + EMERALD_ABOVE_SEA {
                         continue;
                     }
                     vein(&mut rng, (x, y, z), pl.size, (bx, bz), |vx, vy, vz| {
@@ -464,6 +489,16 @@ pub fn place(
                         }
                         let (lx, lz) = ((vx - bx) as usize, (vz - bz) as usize);
                         let here = chunk.get(lx, vy, lz);
+                        // Ores next to air are left out this often, so cave walls and
+                        // cliffs show as few as in the game. Neighbours outside the chunk
+                        // count as stone.
+                        if pl.discard > 0.0
+                            && (pl.discard >= 1.0
+                                || unit(settings.seed ^ 0xA1, vx, vy, vz) < pl.discard)
+                            && touches_air(chunk, lx, vy, lz)
+                        {
+                            return;
+                        }
                         let new = if pl.what.is_ore() {
                             ids.ore_for(pl.what, here)
                         } else {
@@ -498,6 +533,24 @@ pub fn place(
         }
     }
     placed
+}
+
+/// Whether a block of the chunk has air on any of its six sides.
+fn touches_air(chunk: &Chunk, x: usize, y: i32, z: usize) -> bool {
+    let side = |dx: i32, dy: i32, dz: i32| {
+        let (nx, ny, nz) = (x as i32 + dx, y + dy, z as i32 + dz);
+        (0..16).contains(&nx)
+            && (0..16).contains(&nz)
+            && ny > MIN_Y
+            && ny <= MAX_Y
+            && chunk.get(nx as usize, ny, nz as usize) == 0
+    };
+    side(1, 0, 0)
+        || side(-1, 0, 0)
+        || side(0, 1, 0)
+        || side(0, -1, 0)
+        || side(0, 0, 1)
+        || side(0, 0, -1)
 }
 
 /// One of the game's ore veins: a short line through `at`, turned at random, of blobs
@@ -690,6 +743,53 @@ mod tests {
             }
         }
         n
+    }
+
+    #[test]
+    fn ores_next_to_caves_are_left_out_like_in_the_game() {
+        let mut world = World::new("t");
+        let (mut buried, mut open) = (0usize, 0usize);
+        for cz in 0..8 {
+            for cx in 0..8 {
+                let (mut c, ids) = stone_chunk(&mut world, 100);
+                // Thin flat caves every fourth layer, deep down where diamonds go.
+                for y in (-60..16).step_by(4) {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            c.set(x, y, z, 0);
+                        }
+                    }
+                }
+                place(
+                    &ResourceSettings::default(),
+                    62,
+                    &ids,
+                    &mut c,
+                    (cx, cz),
+                    |_, _| Some(100),
+                    |_, _| 0,
+                );
+                let (stone, deep) = ids.ores[6];
+                for z in 0..16 {
+                    for x in 0..16 {
+                        for y in -60..16 {
+                            let b = c.get(x, y, z);
+                            if b == stone || b == deep {
+                                if touches_air(&c, x, y, z) {
+                                    open += 1;
+                                } else {
+                                    buried += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Without leaving any out, about two thirds would touch air (layers right above and
+        // below each cave). The game leaves most of those out.
+        let share = open as f32 / (open + buried) as f32;
+        assert!(buried > 0 && share < 0.45, "{open} open, {buried} buried");
     }
 
     #[test]

@@ -382,10 +382,12 @@ fn tile_image(
     z: i32,
     lod: u32,
     biomes: bool,
+    highlight: Option<String>,
 ) -> Result<Response, String> {
+    let highlight = project::render::Highlight::from_tool(highlight.as_deref().unwrap_or(""));
     with_project(&state, |p| {
         let image = p
-            .tile_image((x, z), lod, biomes)
+            .tile_image((x, z), lod, biomes, highlight)
             .map_err(|e| e.to_string())?;
         Ok(Response::new(image.unwrap_or_default()))
     })

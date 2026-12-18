@@ -169,8 +169,10 @@ Ideas suggested while building, worked on after the phases above.
   variant for how often it is picked. (Suggested Dec 18, 2026) Built as **Your own…** and
   **Edit…**: a set of .mcstructure variants with a pick chance each, an amount, random turns
   and sink; saved in the project (file version 4).
-- Easier-to-see brush highlight for Trees, Scatter, Caves and Resources: the painted areas
-  are hard to tell apart on the map. (Suggested Dec 18, 2026)
+- **Done Dec 18, 2026.** Easier-to-see brush highlight for Trees, Scatter, Caves and Resources: the painted areas
+  are hard to tell apart on the map. (Suggested Dec 18, 2026) While one of these tools is
+  picked, the rest of the map turns mostly grey and its paint shows in a strong colour
+  (trees green, scatter orange, caves purple, resources gold or purple) with a light edge.
 - Paint presets: one brush that paints a mix at once, such as a ground type, a biome, trees
   and scatter, saved as a preset to pick again. (Suggested Dec 18, 2026)
 - Recheck resource amounts against Bedrock's own: at 100% ores, diorite, granite and

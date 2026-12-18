@@ -46,6 +46,8 @@ export class MapView {
   private generation = 0;
   /** Painted biomes are tinted in when true. */
   private biomes = false;
+  /** The paint tool whose paint stands out on the map, or "". */
+  private highlight = "";
   /** Draws more on top of the tiles and under the brush, such as structures. */
   overlay: ((ctx: CanvasRenderingContext2D) => void) | null = null;
   /** Called after each draw, so the 3D view can follow the map. */
@@ -104,6 +106,13 @@ export class MapView {
   setBiomes(on: boolean) {
     if (on === this.biomes) return;
     this.biomes = on;
+    this.invalidateAll();
+  }
+
+  /** Makes one kind of paint stand out: "trees", "scatter", "caves", "resources" or "". */
+  setHighlight(tool: string) {
+    if (tool === this.highlight) return;
+    this.highlight = tool;
     this.invalidateAll();
   }
 
@@ -308,7 +317,7 @@ export class MapView {
     this.loading.add(cacheKey);
     try {
       const [x, z] = tile.split(",").map(Number);
-      const bytes = new Uint8ClampedArray(await api.tileImage(x, z, lod, this.biomes));
+      const bytes = new Uint8ClampedArray(await api.tileImage(x, z, lod, this.biomes, this.highlight));
       if (generation !== this.generation) return;
       const side = TILE >> lod;
       const bitmap =

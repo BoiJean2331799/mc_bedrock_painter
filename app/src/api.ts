@@ -321,8 +321,9 @@ export const api = {
   openWorld: (path: string) => invoke<OpenedWorld>("open_world", { path }),
   saveProject: (path: string | null) => invoke<Info>("save_project", { path }),
   setSettings: (settings: Settings) => invoke<Info>("set_settings", { settings }),
-  tileImage: (x: number, z: number, lod: number, biomes: boolean) =>
-    invoke<ArrayBuffer>("tile_image", { x, z, lod, biomes }),
+  /** `highlight` is the paint tool whose paint stands out: "trees", "scatter", "caves", "resources" or "". */
+  tileImage: (x: number, z: number, lod: number, biomes: boolean, highlight: string) =>
+    invoke<ArrayBuffer>("tile_image", { x, z, lod, biomes, highlight }),
   palettes: () => invoke<Palettes>("palettes"),
   paintDabs: (dabs: PaintDab[]) => invoke<[number, number][]>("paint_dabs", { dabs }),
   brushes: () => invoke<BrushItem[]>("brushes"),

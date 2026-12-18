@@ -61,6 +61,9 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      its **Pick chance** slider in **Edit…**, which also sets how many there are at full
      density, whether each is turned a random way, and how far it sinks into the ground. They
      keep off water and structures, and their bottom reaches down to the ground on slopes.
+   - While Trees, Scatter, Caves or Resources is picked, the rest of the map turns mostly grey
+     and that tool's paint shows in a strong colour with a light edge, so even thin paint stands
+     out.
    - **Density**, for Trees, Scatter and Caves, is the most a stroke builds up to: 30% gives a
      sparse wood, 100% a thick forest. Painting over a thicker area thins it to the density.
    - **Caves** (or C) paints caves under the ground: **Caves** are wide winding tunnels

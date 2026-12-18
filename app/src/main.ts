@@ -104,19 +104,21 @@ const TOOL_HINTS: Record<Tool, string> = {
   ground: "Paints the top blocks. Pick a type above; the soil under it changes too.",
   biome: "Paints the biome, which sets grass and water colours, weather and which animals spawn.",
   trees:
-    "Each stroke adds more, up to the density. Dark dots on the map are the exact trees the world gets. " +
+    "Each stroke adds more, up to the density. While Trees is picked, painted areas show bright green; " +
+    "close up, the dark dots are the exact trees the world gets. " +
     "Your own… makes a kind from your .mcstructure trees.",
   scatter:
     "Each stroke adds more, up to the density. Stones, boulders, logs and bushes sit on the ground; " +
-    "patches replace its top. Dots on the map are the exact objects the world gets. " +
+    "patches replace its top. While Scatter is picked, painted areas show orange; close up, the dots are " +
+    "the exact objects the world gets. " +
     "Your own… makes a kind from your .mcstructure files.",
   caves:
     "Each stroke adds more. Caves, caverns and chasms are carved under the ground when you export; " +
-    "overhangs leave a roof over a hollow, so paint them at the foot or edge of a cliff. Striped areas on the map have caves.",
+    "overhangs leave a roof over a hollow, so paint them at the foot or edge of a cliff. While Caves is picked, painted areas show purple and striped.",
   resources:
     "Ores, dirt, gravel, other stone and geodes fill the whole map underground, as in the game. " +
     "Paint where there should be more or fewer; Density says how far, up to four times as many or none. " +
-    "Gold dots on the map mean more, grey dots fewer.",
+    "While Resources is picked, gold on the map means more and purple fewer.",
   structure:
     "Click the map to place the picked structure. Click one to pick it, drag to move it. " +
     "Press , and . to turn it, M to mirror it, Delete to take it off.",
@@ -197,6 +199,7 @@ function showSwatches() {
 
 function updateBiomeView() {
   map.setBiomes(showBiomes.checked || tool === "biome");
+  map.setHighlight(tool === "trees" || tool === "scatter" || tool === "caves" || tool === "resources" ? tool : "");
 }
 showBiomes.addEventListener("change", updateBiomeView);
 

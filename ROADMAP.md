@@ -81,3 +81,12 @@ Ideas suggested while building, worked on after the phases above.
   (circle, star, ridge, ring), noise with size and roughness, or a piece of the current map's
   terrain picked up as a brush. Live preview, then save to the brush picker (the app data
   `brushes` folder) or as a PNG to share. (Suggested Dec 17, 2026)
+- Natural caves, like WorldPainter's Caves, Caverns and Chasms layers: winding tunnels, big open
+  caverns and deep cracks carved under the ground when the world is exported, made from 3D
+  noise with a seed, so the same project always gives the same caves. Paint them as a layer
+  (how many caves, how deep: between which heights, staying a few blocks under the surface or
+  breaking through it) or turn them on for the whole map. Options: water or lava in the low
+  parts, and keeping them away from the sea so it doesn't drain in. The 3D view shows them where
+  it shows blocks. Bedrock only makes its own caves in chunks it generates, so a painted world
+  has none today. Fits with task 35 (cave and overhang volume layers), which sculpts caves by
+  hand. (Suggested Dec 17, 2026)

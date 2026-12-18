@@ -230,6 +230,8 @@ struct LandOptions {
     sea_level: i32,
     roughness: f32,
     mountains: f32,
+    mountain_size: f32,
+    mountain_shape: f32,
 }
 
 impl LandOptions {
@@ -244,6 +246,8 @@ impl LandOptions {
             sea_level: self.sea_level,
             roughness: self.roughness,
             mountains: self.mountains,
+            mountain_size: self.mountain_size,
+            mountain_shape: self.mountain_shape,
         };
         land.check()?;
         Ok(land)

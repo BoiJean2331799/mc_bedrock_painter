@@ -183,6 +183,10 @@ export interface LandOptions {
   roughness: number;
   /** 0 (low hills) to 1 (big ranges). */
   mountains: number;
+  /** 0 (small) to 1 (huge); 0.5 grows with the map. */
+  mountain_size: number;
+  /** 0 (round) through 0.5 (sharp ridges) to 1 (jagged). */
+  mountain_shape: number;
 }
 
 export interface LandPreview {

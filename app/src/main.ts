@@ -480,6 +480,8 @@ function landOptions(): LandOptions {
     sea_level: num(newForm, "gen_sea"),
     roughness: num(newForm, "roughness") / 100,
     mountains: num(newForm, "mountains") / 100,
+    mountain_size: num(newForm, "mountain_size") / 100,
+    mountain_shape: num(newForm, "mountain_shape") / 100,
   };
 }
 
@@ -543,7 +545,7 @@ async function drawLandPreview() {
   ctx.drawImage(small, (canvas.width - dw) / 2, (canvas.height - dl) / 2, dw, dl);
 }
 
-for (const name of ["land", "seed", "roughness", "mountains", "gen_width", "gen_length", "gen_min", "gen_max", "gen_sea"]) {
+for (const name of ["land", "seed", "roughness", "mountains", "mountain_size", "mountain_shape", "gen_width", "gen_length", "gen_min", "gen_max", "gen_sea"]) {
   (newForm.elements.namedItem(name) as HTMLElement).addEventListener("input", showLandPreview);
 }
 $("gen-rough").addEventListener("input", () => {
@@ -551,6 +553,19 @@ $("gen-rough").addEventListener("input", () => {
 });
 $("gen-peaks").addEventListener("input", () => {
   $("gen-peaks-out").textContent = $<HTMLInputElement>("gen-peaks").value;
+});
+/** Words for the mountain size and shape sliders, from their 0 to 100 value. */
+function mountainSizeWord(v: number): string {
+  return v < 20 ? "Small" : v < 40 ? "Smaller" : v <= 60 ? "Fits the map" : v <= 80 ? "Bigger" : "Huge";
+}
+function mountainShapeWord(v: number): string {
+  return v < 20 ? "Round" : v < 40 ? "Rounded ridges" : v <= 60 ? "Sharp ridges" : v <= 80 ? "Craggy" : "Jagged";
+}
+$("gen-size").addEventListener("input", () => {
+  $("gen-size-out").textContent = mountainSizeWord(Number($<HTMLInputElement>("gen-size").value));
+});
+$("gen-shape").addEventListener("input", () => {
+  $("gen-shape-out").textContent = mountainShapeWord(Number($<HTMLInputElement>("gen-shape").value));
 });
 $("gen-reroll").addEventListener("click", () => {
   (newForm.elements.namedItem("seed") as HTMLInputElement).value = String(

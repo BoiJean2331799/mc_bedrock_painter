@@ -31,9 +31,13 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 1. **New** makes a project from a heightmap picture (the same options as `bpaint import`),
    from made-up land, or a flat world. **Generate** makes up the land: one big island, many
    islands, a continent, mountains or rolling hills, with a pattern number (each gives other
-   land of the same kind), roughness, how big the mountains get, size, lowest and highest y
-   and sea level. A small picture shows the land as you change them. Hills and ridges keep
-   their size in blocks, so a bigger map gets more of them. Islands and continents always
+   land of the same kind), roughness, how much the mountains rise (**Mountains**), how wide
+   they are (**Mountain size**), their shape from round to jagged (**Mountain shape**), size,
+   lowest and highest y and sea level. A small picture shows the land as you change them.
+   Small hills keep their size in blocks. Mountains grow with the map (up to about 1000
+   blocks across) and stand on raised ground, with spurs and gullies down their sides, so a
+   4096 map keeps tall, steep mountains; move Mountain size left for more, smaller ranges.
+   Islands and continents always
    fade into shallow sea before the map's edge, so no coast is cut off by the border.
 2. Paint with the left mouse button. Hold it still to keep working.
    - **Raise** and **Lower** add or remove ground; **Smooth** evens out bumps;

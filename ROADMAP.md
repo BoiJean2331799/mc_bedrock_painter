@@ -153,3 +153,12 @@ Ideas suggested while building, worked on after the phases above.
   into a new project with the world's land shape, ground types, biomes and sea level, ready
   to paint and export again. Trees, buildings, caves and the underground are left out, and
   only the overworld is read. (Asked Dec 18, 2026, when opening a .mcworld didn't work)
+- **Done Dec 18, 2026.** Mountains on big generated maps: on a 4096 map the mountains came out as
+  thin 500-block ridges with low land between them, so the land looked flat. Ranges now grow
+  with the map (up to about 1000 blocks), stand on raised ground, and get spurs and gullies so
+  their sides stay steep. New > Generate has two new sliders: **Mountain size** (small to
+  huge) and **Mountain shape** (round, sharp ridges, jagged). (Suggested Dec 18, 2026)
+- Custom trees and scatter objects with variants: in Trees and Scatter, add your own trees or
+  objects from .mcstructure files, set how dense they get, and import several variants of
+  one kind (several oaks, several stones) that are mixed while painting, with a slider per
+  variant for how often it is picked. (Suggested Dec 18, 2026)

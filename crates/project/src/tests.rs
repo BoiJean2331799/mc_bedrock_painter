@@ -536,7 +536,22 @@ fn an_export_in_strips_writes_the_same_world_as_in_one_piece() {
         })
         .unwrap();
     }
+    // Your own objects, wide enough to reach across strips.
+    let set = p.add_object_set("Halls", ObjectKind::Scatter).unwrap();
+    p.add_object_variants(set, vec![("small hall".into(), hall())])
+        .unwrap();
+    let mut own = p.object_set(set).unwrap().clone();
+    own.amount = 0.3;
+    p.update_object_set(own).unwrap();
+    let halls = p.add_layer(&objects::layer_name(set));
+    for x in -100..100 {
+        for z in -75..75 {
+            p.set_layer(x, z, halls, if (-25..30).contains(&x) { 255 } else { 0 })
+                .unwrap();
+        }
+    }
     let (whole, whole_report) = p.to_world().unwrap();
+    assert!(whole_report.objects > 0, "{}", whole_report.objects);
     assert_eq!(whole_report.structures, 3);
     assert!(whole_report.trees > 20 && whole_report.cave_blocks > 0);
 

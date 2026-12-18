@@ -15,6 +15,8 @@ import {
   type Info,
   type LandOptions,
   type Mode,
+  type ObjectSet,
+  type ObjectSets,
   type PackInfo,
   type PaintDab,
   type Palettes,
@@ -101,10 +103,13 @@ const TOOL_HINTS: Record<Tool, string> = {
   erode: "Rain carves gullies under the brush and leaves what it washes off lower down. Hold to carve deeper.",
   ground: "Paints the top blocks. Pick a type above; the soil under it changes too.",
   biome: "Paints the biome, which sets grass and water colours, weather and which animals spawn.",
-  trees: "Each stroke adds more, up to the density. Dark dots on the map are the exact trees the world gets.",
+  trees:
+    "Each stroke adds more, up to the density. Dark dots on the map are the exact trees the world gets. " +
+    "Your own… makes a kind from your .mcstructure trees.",
   scatter:
     "Each stroke adds more, up to the density. Stones, boulders, logs and bushes sit on the ground; " +
-    "patches replace its top. Dots on the map are the exact objects the world gets.",
+    "patches replace its top. Dots on the map are the exact objects the world gets. " +
+    "Your own… makes a kind from your .mcstructure files.",
   caves:
     "Each stroke adds more. Caves, caverns and chasms are carved under the ground when you export; " +
     "overhangs leave a roof over a hollow, so paint them at the foot or edge of a cliff. Striped areas on the map have caves.",
@@ -125,8 +130,32 @@ const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0, scatt
 const eraseBox = $<HTMLInputElement>("erase");
 const showBiomes = $<HTMLInputElement>("show-biomes");
 
+// Your own trees and objects. Their swatches carry OWN + the set's id.
+const OWN = 1000;
+let objectSets: ObjectSet[] = [];
+const ownKind = (t: PaintTool): ObjectSet["kind"] | null =>
+  t === "trees" ? "tree" : t === "scatter" ? "scatter" : null;
+const OWN_COLOUR = { tree: [28, 92, 40], scatter: [150, 140, 125] } as const;
+
+/** The picked set of your own for the current tool, if one is picked. */
+function pickedSet(): ObjectSet | undefined {
+  const t = tool;
+  if (!isPaint(t) || !ownKind(t) || choice[t] < OWN) return undefined;
+  return objectSets.find((s) => s.id === choice[t] - OWN);
+}
+
 function swatchList(t: PaintTool) {
   if (!palettes) return [];
+  const kind = ownKind(t);
+  if (kind) {
+    const builtIn = palettes.features
+      .filter((s) => s.scatter === (t === "scatter"))
+      .map((s) => ({ ...s, value: s.id }));
+    const own = objectSets
+      .filter((s) => s.kind === kind)
+      .map((s) => ({ name: s.name, colour: [...OWN_COLOUR[kind]], value: OWN + s.id }));
+    return [...builtIn, ...own];
+  }
   if (t === "ground") return palettes.terrains.map((s, i) => ({ ...s, value: i + 1 }));
   if (t === "biome") return palettes.biomes.map((s, i) => ({ ...s, value: i + 1 }));
   if (t === "caves") return palettes.caves.map((s) => ({ ...s, value: s.id }));
@@ -141,11 +170,12 @@ function showSwatches() {
   const t = tool;
   const list = swatchList(t);
   const firstAddon = t === "ground" && palettes ? list.length - palettes.addon_terrains : -1;
+  const firstOwn = list.findIndex((s) => s.value >= OWN);
   for (const [i, s] of list.entries()) {
-    if (i === firstAddon) {
+    if (i === firstAddon || i === firstOwn) {
       const head = document.createElement("p");
       head.className = "swatch-head";
-      head.textContent = "From your add-ons";
+      head.textContent = i === firstOwn ? "Your own" : "From your add-ons";
       box.append(head);
     }
     const b = document.createElement("button");
@@ -158,8 +188,10 @@ function showSwatches() {
       choice[t] = s.value;
       showSwatches();
     });
+    if (s.value >= OWN) b.addEventListener("dblclick", () => void editObjectSet());
     box.append(b);
   }
+  $<HTMLButtonElement>("object-edit").disabled = !pickedSet();
   box.querySelector(".active")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -189,6 +221,7 @@ function setTool(t: Tool) {
   });
   $("tool-hint").textContent = TOOL_HINTS[t];
   $("paint-panel").hidden = !isPaint(t);
+  $("object-actions").hidden = t !== "trees" && t !== "scatter";
   $("cave-actions").hidden = t !== "caves";
   $("resource-actions").hidden = t !== "resources";
   $("structure-panel").hidden = t !== "structure";
@@ -447,7 +480,198 @@ function loaded(next: Info) {
   void reloadStructures();
   void reloadAddons();
   void reloadPalettes();
+  void reloadObjectSets();
 }
+
+// ---- Your own trees and objects ----
+
+async function reloadObjectSets() {
+  objectSets = info ? await api.objectSets() : [];
+  for (const t of ["trees", "scatter"] as const) {
+    if (choice[t] >= OWN && !objectSets.some((s) => s.id === choice[t] - OWN)) {
+      choice[t] = t === "trees" ? 0 : 8;
+    }
+  }
+  showSwatches();
+}
+
+/** Takes the sets back from a change and redraws the map, since what it shows changed. */
+function objectSetsChanged(r: ObjectSets) {
+  objectSets = r.sets;
+  update(r.info);
+  map.invalidateAll();
+  showSwatches();
+}
+
+const MCSTRUCTURE = [{ name: "Bedrock structure", extensions: ["mcstructure"] }];
+
+async function pickStructures(title: string): Promise<string[]> {
+  const picked = await open({ title, multiple: true, filters: MCSTRUCTURE });
+  if (!picked) return [];
+  return Array.isArray(picked) ? picked : [picked];
+}
+
+$("object-new").addEventListener("click", async () => {
+  if (!info || !isPaint(tool)) return;
+  const kind = ownKind(tool);
+  if (!kind) return;
+  const paths = await pickStructures(
+    kind === "tree" ? "Pick one or more trees (.mcstructure)" : "Pick one or more objects (.mcstructure)",
+  );
+  if (!paths.length) return;
+  const first = paths[0].split(/[\\/]/).pop()?.replace(/\.mcstructure$/i, "") ?? "";
+  const base = paths.length === 1 ? first : kind === "tree" ? "My trees" : "My objects";
+  let name = base;
+  for (let n = 2; objectSets.some((s) => s.name === name); n++) name = `${base} (${n})`;
+  const r = await withBusy("Reading the structures…", async () => {
+    const made = await api.addObjectSet(name, kind);
+    try {
+      return await api.addObjectVariants(made.id!, paths);
+    } catch (e) {
+      // Nothing usable was added: take the empty set away again.
+      await api.removeObjectSet(made.id!);
+      throw e;
+    }
+  });
+  if (!r) return;
+  const set = r.sets.find((s) => s.name === name);
+  objectSetsChanged(r);
+  if (set) {
+    choice[tool] = OWN + set.id;
+    showSwatches();
+    say(`Added ${set.name} with ${set.variants.length} variant${set.variants.length === 1 ? "" : "s"}. Paint it on the map, or press Edit… to change it.`);
+    await editObjectSet();
+  }
+});
+
+const objectsDialog = $<HTMLDialogElement>("objects-dialog");
+const objectsForm = $<HTMLFormElement>("objects-form");
+const objectsField = <T extends HTMLInputElement>(name: string) => objectsForm.elements.namedItem(name) as T;
+/** The set being changed in the dialog, with the changes not saved yet. */
+let editing: ObjectSet | null = null;
+
+function showVariants() {
+  const box = $("object-variants");
+  box.replaceChildren();
+  if (!editing) return;
+  const total = editing.variants.reduce((sum, v) => sum + v.chance, 0);
+  for (const [i, v] of editing.variants.entries()) {
+    const row = document.createElement("div");
+    row.className = "variant";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = v.structure;
+    name.title = v.structure;
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = "100";
+    slider.value = String(Math.round(v.chance * 100));
+    slider.title = "Pick chance";
+    slider.setAttribute("aria-label", `Pick chance of ${v.structure}`);
+    const out = document.createElement("output");
+    out.textContent = total > 0 ? `${Math.round((v.chance / total) * 100)}%` : "0%";
+    out.title = "Share of the ones placed";
+    slider.addEventListener("input", () => {
+      if (!editing) return;
+      editing.variants[i].chance = Number(slider.value) / 100;
+      showVariants();
+      ($("object-variants").querySelectorAll("input")[i] as HTMLInputElement | undefined)?.focus();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.title = "Take this variant out of the set (the structure stays in the project)";
+    remove.addEventListener("click", () => {
+      editing?.variants.splice(i, 1);
+      showVariants();
+    });
+    row.append(name, slider, out, remove);
+    box.append(row);
+  }
+}
+
+function showObjectAmount() {
+  $("object-amount-out").textContent = `${objectsField<HTMLInputElement>("amount").value}%`;
+}
+objectsField<HTMLInputElement>("amount").addEventListener("input", showObjectAmount);
+
+async function editObjectSet() {
+  const set = pickedSet();
+  if (!set) return;
+  editing = structuredClone(set);
+  $("objects-title").textContent = set.kind === "tree" ? "Your own trees" : "Your own objects";
+  objectsField<HTMLInputElement>("name").value = set.name;
+  objectsField<HTMLInputElement>("amount").value = String(Math.max(1, Math.round(set.amount * 100)));
+  objectsField<HTMLInputElement>("random_turn").checked = set.random_turn;
+  objectsField<HTMLInputElement>("sink").value = String(set.sink);
+  $("objects-error").textContent = "";
+  showObjectAmount();
+  showVariants();
+  objectsDialog.showModal();
+}
+$("object-edit").addEventListener("click", () => void editObjectSet());
+
+$("object-add-variants").addEventListener("click", async () => {
+  if (!editing) return;
+  const paths = await pickStructures("Add variants (.mcstructure)");
+  if (!paths.length) return;
+  try {
+    const r = await api.addObjectVariants(editing.id, paths);
+    const saved = r.sets.find((s) => s.id === editing?.id);
+    if (saved && editing) {
+      // New variants are kept right away; the rest of the dialog still waits for Save.
+      const have = new Set(editing.variants.map((v) => v.structure));
+      for (const v of saved.variants) if (!have.has(v.structure)) editing.variants.push(v);
+    }
+    objectSetsChanged(r);
+    showVariants();
+  } catch (e) {
+    $("objects-error").textContent = errorText(e);
+  }
+});
+
+$("object-delete").addEventListener("click", async () => {
+  if (!editing) return;
+  const sure = await ask(
+    `Delete ${editing.name}? What you painted with it stays on the map but places nothing, and its structures stay in the project.`,
+    { title: "Delete", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" },
+  );
+  if (!sure) return;
+  try {
+    objectSetsChanged(await api.removeObjectSet(editing.id));
+    objectsDialog.close();
+    editing = null;
+    await reloadObjectSets();
+  } catch (e) {
+    $("objects-error").textContent = errorText(e);
+  }
+});
+
+objectsForm.addEventListener("submit", async (e) => {
+  if (e.submitter?.getAttribute("value") !== "ok" || !editing) return;
+  e.preventDefault();
+  const name = objectsField<HTMLInputElement>("name").value.trim();
+  const sink = Math.round(Number(objectsField<HTMLInputElement>("sink").value));
+  if (!name || !Number.isFinite(sink)) {
+    $("objects-error").textContent = "Fill in the name and the sink.";
+    return;
+  }
+  const set: ObjectSet = {
+    ...editing,
+    name,
+    amount: Number(objectsField<HTMLInputElement>("amount").value) / 100,
+    random_turn: objectsField<HTMLInputElement>("random_turn").checked,
+    sink: clamp(sink, -64, 64),
+  };
+  try {
+    objectSetsChanged(await api.updateObjectSet(set));
+    objectsDialog.close();
+    editing = null;
+  } catch (err) {
+    $("objects-error").textContent = errorText(err);
+  }
+});
 
 // ---- New project ----
 
@@ -847,6 +1071,7 @@ exportForm.addEventListener("submit", async (e) => {
         ? `${report.trees.toLocaleString()} trees and ${report.plants.toLocaleString()} plants.\n`
         : "") +
       (report.scattered ? `${report.scattered.toLocaleString()} scattered objects.\n` : "") +
+      (report.objects ? `${report.objects.toLocaleString()} of your own trees and objects.\n` : "") +
       (report.structures
         ? `${report.structures.toLocaleString()} structure${report.structures === 1 ? "" : "s"} placed.\n`
         : "") +
@@ -1602,8 +1827,11 @@ function pump() {
 
 function addDab(x: number, z: number) {
   if (isPaint(tool)) {
+    const own = pickedSet();
     const layer =
-      tool === "ground"
+      own
+        ? "objects"
+        : tool === "ground"
         ? "terrain"
         : tool === "biome"
           ? "biome"
@@ -1614,7 +1842,7 @@ function addDab(x: number, z: number) {
               : "feature";
     pendingPaint.push({
       layer,
-      value: choice[tool],
+      value: own ? own.id : choice[tool],
       x,
       z,
       radius: radius(),

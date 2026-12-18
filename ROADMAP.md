@@ -163,10 +163,12 @@ Ideas suggested while building, worked on after the phases above.
   any map with straight, steep sides up to a sharp crest, and craggy or jagged shapes add
   cliffs with ledges between them. Mountain sides are now about 45 degrees on 1024 and 4096
   maps. (Asked Dec 18, 2026, with a screenshot)
-- Custom trees and scatter objects with variants: in Trees and Scatter, add your own trees or
+- **Done Dec 18, 2026.** Custom trees and scatter objects with variants: in Trees and Scatter, add your own trees or
   objects from .mcstructure files, set how dense they get, and import several variants of
   one kind (several oaks, several stones) that are mixed while painting, with a slider per
-  variant for how often it is picked. (Suggested Dec 18, 2026)
+  variant for how often it is picked. (Suggested Dec 18, 2026) Built as **Your own…** and
+  **Edit…**: a set of .mcstructure variants with a pick chance each, an amount, random turns
+  and sink; saved in the project (file version 4).
 - Easier-to-see brush highlight for Trees, Scatter, Caves and Resources: the painted areas
   are hard to tell apart on the map. (Suggested Dec 18, 2026)
 - Paint presets: one brush that paints a mix at once, such as a ground type, a biome, trees

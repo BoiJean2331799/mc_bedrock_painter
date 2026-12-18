@@ -215,3 +215,14 @@ code { font-size: 12px; }
 .gen-side .row .field { flex: 1; }
 #resource-amounts small { color: var(--muted); font-size: 11px; margin-top: -4px; margin-bottom: 4px; }
 #resources-dialog { max-height: 90vh; }
+
+/* Your own trees and objects */
+#objects-dialog { width: min(440px, 96vw); }
+#objects-dialog h3 { margin: 10px 0 4px; font-size: 13px; }
+.variants { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; max-height: 260px; overflow-y: auto; }
+.variant { display: grid; grid-template-columns: minmax(0, 1fr) 120px 3.2em auto; gap: 8px; align-items: center; font-size: 13px; }
+.variant .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.variant output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.variants:empty::before { content: "No variants yet. Add .mcstructure files."; color: var(--muted); font-size: 13px; }
+#object-delete { margin-right: auto; }
+button.danger { color: var(--error); }

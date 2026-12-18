@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use project::{
-    Area, Dab, Erosion, Fade, Footprint, Ground, Mask, Mode, Outline, Paint, PaintDab, Placement,
-    Project, Settings, Shape, StructureInfo, TILE, Tool,
+    Area, Dab, Erosion, Fade, Footprint, Ground, Mask, Mode, ObjectKind, ObjectSet, Outline, Paint,
+    PaintDab, Placement, Project, Settings, Shape, StructureInfo, TILE, Tool,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -653,10 +653,10 @@ fn remove_pack(state: State<'_, Shared>, index: usize) -> Result<Info, String> {
 
 #[derive(Deserialize)]
 struct PaintRequest {
-    /// "terrain", "biome", "feature", "cave" or "resources".
+    /// "terrain", "biome", "feature", "cave", "resources" or "objects".
     layer: String,
-    /// The ground type or biome, 1-based, or the feature's id.
-    value: u8,
+    /// The ground type or biome, 1-based, the feature's id, or the object set's id.
+    value: u32,
     x: f32,
     z: f32,
     radius: f32,
@@ -677,9 +677,10 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
     with_shaped_project(&state, |p, shape| {
         let mut changed = std::collections::BTreeSet::new();
         for d in dabs {
+            let small = || u8::try_from(d.value).map_err(|_| "unknown paint".to_string());
             let paint = match d.layer.as_str() {
-                "terrain" => Paint::Terrain(d.value),
-                "biome" => Paint::Biome(d.value),
+                "terrain" => Paint::Terrain(small()?),
+                "biome" => Paint::Biome(small()?),
                 "feature" => Paint::Feature(
                     *Feature::ALL
                         .get(d.value as usize)
@@ -691,6 +692,7 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
                         .ok_or("unknown kind of cave")?,
                 ),
                 "resources" => Paint::Resources(d.value == 0),
+                "objects" => Paint::Objects(d.value),
                 other => return Err(format!("unknown layer {other}")),
             };
             let dab = PaintDab {
@@ -1198,6 +1200,85 @@ async fn import_structure(state: State<'_, Shared>, path: String) -> Result<Stri
 }
 
 #[tauri::command(async)]
+fn object_sets(state: State<'_, Shared>) -> Result<Vec<ObjectSet>, String> {
+    with_project(&state, |p| Ok(p.object_sets().to_vec()))
+}
+
+#[derive(Serialize)]
+struct ObjectSets {
+    /// The set just made, for a new one.
+    id: Option<u32>,
+    sets: Vec<ObjectSet>,
+    info: Info,
+}
+
+fn object_sets_of(p: &Project, id: Option<u32>) -> ObjectSets {
+    ObjectSets {
+        id,
+        sets: p.object_sets().to_vec(),
+        info: info_of(p),
+    }
+}
+
+/// Makes a new set of your own trees ("tree") or objects ("scatter").
+#[tauri::command]
+fn add_object_set(
+    state: State<'_, Shared>,
+    name: String,
+    kind: ObjectKind,
+) -> Result<ObjectSets, String> {
+    with_project(&state, |p| {
+        let id = p.add_object_set(&name, kind).map_err(|e| e.to_string())?;
+        Ok(object_sets_of(p, Some(id)))
+    })
+}
+
+#[tauri::command]
+fn update_object_set(state: State<'_, Shared>, set: ObjectSet) -> Result<ObjectSets, String> {
+    with_project(&state, |p| {
+        p.update_object_set(set).map_err(|e| e.to_string())?;
+        Ok(object_sets_of(p, None))
+    })
+}
+
+#[tauri::command]
+fn remove_object_set(state: State<'_, Shared>, id: u32) -> Result<ObjectSets, String> {
+    with_project(&state, |p| {
+        p.remove_object_set(id).map_err(|e| e.to_string())?;
+        Ok(object_sets_of(p, None))
+    })
+}
+
+/// Imports `.mcstructure` files as variants of a set.
+#[tauri::command]
+async fn add_object_variants(
+    state: State<'_, Shared>,
+    id: u32,
+    paths: Vec<String>,
+) -> Result<ObjectSets, String> {
+    let files = background(move || {
+        paths
+            .into_iter()
+            .map(|path| {
+                let path = PathBuf::from(path);
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let name = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "structure".into());
+                Ok((name, bytes))
+            })
+            .collect::<Result<Vec<_>, String>>()
+    })
+    .await?;
+    with_project(&state, |p| {
+        p.add_object_variants(id, files)
+            .map_err(|e| e.to_string())?;
+        Ok(object_sets_of(p, None))
+    })
+}
+
+#[tauri::command(async)]
 fn structures(state: State<'_, Shared>) -> Result<Vec<StructureInfo>, String> {
     with_project(&state, |p| Ok(p.structures()))
 }
@@ -1434,6 +1515,8 @@ struct ExportReport {
     trees: usize,
     plants: usize,
     scattered: usize,
+    /// Your own trees and objects.
+    objects: usize,
     structures: usize,
     packs: usize,
     cave_blocks: usize,
@@ -1506,6 +1589,7 @@ async fn export_world(
             trees: report.trees,
             plants: report.plants,
             scattered: report.scattered,
+            objects: report.objects,
             structures: report.structures,
             packs: report.packs,
             cave_blocks: report.cave_blocks,
@@ -1637,6 +1721,11 @@ pub fn run() {
             remove_placement,
             structure_top,
             structure_blocks,
+            object_sets,
+            add_object_set,
+            update_object_set,
+            remove_object_set,
+            add_object_variants,
             packs,
             add_addon,
             remove_pack,

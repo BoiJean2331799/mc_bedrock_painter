@@ -18,6 +18,7 @@ pub mod brush;
 pub mod colours;
 pub mod erode;
 pub mod export;
+pub mod objects;
 pub mod open_world;
 pub mod paint;
 pub mod preview;
@@ -41,6 +42,7 @@ use terrain::{Grid, Heightmap, Report};
 pub use brush::{Dab, Tool};
 pub use erode::{Area, Erosion};
 pub use export::Exported;
+pub use objects::{ObjectKind, ObjectSet, Variant};
 pub use paint::{Paint, PaintDab};
 pub use shape::{Fade, Mask, Outline, Shape};
 pub use structures::{Footprint, Ground, Placement, StructureInfo};
@@ -50,8 +52,8 @@ pub use tile::{LayerId, TILE, Tile};
 pub const FORMAT: &str = "mc_bedrock_painter project";
 /// The project file version this code writes. Older versions are upgraded when opened;
 /// newer ones are refused, so an old copy of the app never damages a newer project.
-/// Version 2 added structures, version 3 add-ons.
-pub const VERSION: u32 = 3;
+/// Version 2 added structures, version 3 add-ons, version 4 your own trees and objects.
+pub const VERSION: u32 = 4;
 
 /// Undo history keeps tile copies up to this many bytes, dropping the oldest steps.
 pub const DEFAULT_UNDO_BUDGET: usize = 512 * 1024 * 1024;
@@ -283,10 +285,13 @@ struct Header {
     /// painted ground keeps its meaning when an add-on is taken out and put back.
     #[serde(default)]
     ground_blocks: Vec<String>,
+    /// Your own trees and objects, each painted on layer `Objects N`.
+    #[serde(default)]
+    objects: Vec<ObjectSet>,
 }
 
 /// Upgrades a header read from an older project file. Version 1 had no structures and
-/// version 2 no add-ons, which read as empty lists, so they need no change.
+/// version 2 no add-ons, version 3 no object sets, which read as empty lists, so they need no change.
 fn upgrade(header: Header) -> Result<Header> {
     if header.format != FORMAT {
         return Err(Error::Format(
@@ -368,6 +373,7 @@ pub struct Project {
     ground_blocks: Vec<String>,
     /// The blocks `addons` add, worked out again whenever they change.
     custom: Vec<addons::CustomBlock>,
+    objects: Vec<ObjectSet>,
 }
 
 impl Project {
@@ -388,6 +394,7 @@ impl Project {
             addons: Vec::new(),
             ground_blocks: Vec::new(),
             custom: Vec::new(),
+            objects: Vec::new(),
         }
     }
 
@@ -800,6 +807,7 @@ impl Project {
             placements: self.placements.clone(),
             addons: self.addons.iter().map(|a| a.name.clone()).collect(),
             ground_blocks: self.ground_blocks.clone(),
+            objects: self.objects.clone(),
         };
         let temp = path.with_extension("bpaint-saving");
         {
@@ -923,6 +931,7 @@ impl Project {
                 .take(addons::MAX_ADDON_GROUND)
                 .collect(),
             custom,
+            objects: header.objects,
         })
     }
 
@@ -1039,6 +1048,10 @@ impl Project {
         let grid = self.grid()?;
         let (mut world, mut report) =
             terrain::generate_grid(&grid, &self.export_settings()).map_err(Error::Format)?;
+        let area = self.export_area()?;
+        let roots = self.object_roots(area.x0, area.x0 + area.width as i32)?;
+        report.objects =
+            self.stamp_objects_in(&mut world, &grid, &roots, self.settings.sea_level, None);
         (report.structures, report.structure_blocks) = self.stamp_structures(&mut world, &grid);
         world.packs = self
             .addons

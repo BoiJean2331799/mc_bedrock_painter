@@ -125,7 +125,7 @@ pub const BLEND: i32 = 6;
 
 /// Blocks that stay behind when a structure is saved with a structure block; they are
 /// left out when it is placed.
-fn is_left_out(block: &Block) -> bool {
+pub(crate) fn is_left_out(block: &Block) -> bool {
     matches!(
         block.name.as_str(),
         "minecraft:structure_block" | "minecraft:structure_void"
@@ -206,6 +206,13 @@ impl Project {
         if placed > 0 {
             return Err(Error::Format(format!(
                 "{name} stands on the map {placed} time(s); remove those first"
+            )));
+        }
+        let sets = self.sets_using(name);
+        if !sets.is_empty() {
+            return Err(Error::Format(format!(
+                "{name} is used by {}; take it out of there first",
+                sets.join(", ")
             )));
         }
         let before = self.structures.len();

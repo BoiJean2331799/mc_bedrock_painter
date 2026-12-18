@@ -142,6 +142,8 @@ pub struct Report {
     pub structure_blocks: usize,
     /// Add-on packs written into the world. Set by the caller, like `structures`.
     pub packs: usize,
+    /// The project's own trees and objects placed. Set by the caller, like `structures`.
+    pub objects: usize,
     /// Blocks carved out by cave layers, and how many of them are lava.
     pub cave_blocks: usize,
     pub lava_blocks: usize,

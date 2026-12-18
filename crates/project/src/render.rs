@@ -128,6 +128,29 @@ impl Project {
                 }
             }
         }
+        // Your own trees and objects, the same way: a tint by density, and close up the
+        // exact columns an export puts one on.
+        let own_sets: Vec<(crate::ObjectSet, LayerId)> = self
+            .object_layers()
+            .into_iter()
+            .map(|(s, id)| (s.clone(), id))
+            .collect();
+        let mut own = vec![None::<([u8; 3], u8, bool)>; size * size];
+        for (set, id) in &own_sets {
+            let placeable = set.variants.iter().any(|v| v.chance > 0.0);
+            for pz in 0..size {
+                for px in 0..size {
+                    let (x, z) = (bx + px as i32 * step, bz + pz as i32 * step);
+                    let d = self.layer(x, z, *id)?;
+                    let j = pz * size + px;
+                    if d == 0 || own[j].is_some_and(|(_, best, _)| best >= d) {
+                        continue;
+                    }
+                    let exact = lod == 0 && placeable && set.starts_at(x, z, d);
+                    own[j] = Some((set.colour(), d, exact));
+                }
+            }
+        }
         let tree_layers: Vec<(Feature, LayerId)> = Feature::ALL
             .into_iter()
             .filter(|f| f.is_tree())
@@ -221,6 +244,14 @@ impl Project {
                 if let Some((f, d, exact)) = scatter[j].filter(|_| h >= sea) {
                     let own = f.colour().map(f32::from);
                     c = lerp(c, own, if exact { 0.9 } else { d as f32 / 255.0 * 0.4 });
+                }
+                if let Some((colour, d, exact)) = own[j].filter(|_| h >= sea) {
+                    let colour = colour.map(f32::from);
+                    c = if exact {
+                        lerp(colour, [20.0, 15.0, 10.0], 0.3)
+                    } else {
+                        lerp(c, colour, 0.15 + d as f32 / 255.0 * 0.4)
+                    };
                 }
                 if let Some((f, flag)) = crowns[j]
                     && h >= sea

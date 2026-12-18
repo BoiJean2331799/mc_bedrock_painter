@@ -56,6 +56,11 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    - **Scatter** (or S) sprinkles stones, boulders, fallen logs and bushes on the ground, and
      moss or rocky patches that replace its top. Each object sits on the ground where it lands,
      and the dots on the map are the exact objects the world gets.
+   - **Your own…**, under Trees or Scatter, makes a kind of your own from one or more
+     `.mcstructure` files (pick several at once). Each one painted gets one of them, picked by
+     its **Pick chance** slider in **Edit…**, which also sets how many there are at full
+     density, whether each is turned a random way, and how far it sinks into the ground. They
+     keep off water and structures, and their bottom reaches down to the ground on slopes.
    - **Density**, for Trees, Scatter and Caves, is the most a stroke builds up to: 30% gives a
      sparse wood, 100% a thick forest. Painting over a thicker area thins it to the density.
    - **Caves** (or C) paints caves under the ground: **Caves** are wide winding tunnels

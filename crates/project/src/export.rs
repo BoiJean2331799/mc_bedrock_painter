@@ -37,7 +37,10 @@ impl Project {
 
         let mut export = Export::start(target).map_err(|e| Error::Format(e.to_string()))?;
         let project = RefCell::new(&mut *self);
-        let (mut structures, mut structure_blocks) = (0, 0);
+        let (mut structures, mut structure_blocks, mut objects) = (0, 0, 0);
+        // Your own trees and objects that can reach the strip being built.
+        let roots = RefCell::new(Vec::new());
+        let sea_level = settings.sea_level;
         let mut done = 0;
         let built = terrain::generate_strips(
             area,
@@ -45,12 +48,23 @@ impl Project {
             strip_chunks,
             |from, to| {
                 let mut p = project.borrow_mut();
-                let (from, to) = p.structure_columns(from, to);
+                let reach = p.object_reach();
+                *roots.borrow_mut() = p
+                    .object_roots(from - reach, to + reach)
+                    .map_err(|e| e.to_string())?;
+                let (from, to) = p.structure_columns(from - 2 * reach, to + 2 * reach);
                 p.grid_columns(from, to).map_err(|e| e.to_string())
             },
             |mut world, grid, strip| {
                 let p = project.borrow();
                 let blocks = *strip.start() * 16..(*strip.end() + 1) * 16;
+                objects += p.stamp_objects_in(
+                    &mut world,
+                    grid,
+                    &roots.borrow(),
+                    sea_level,
+                    Some(blocks.clone()),
+                );
                 let (n, b) = p.stamp_structures_in(&mut world, grid, Some(blocks));
                 structures += n;
                 structure_blocks += b;
@@ -73,6 +87,7 @@ impl Project {
         };
         report.structures = structures;
         report.structure_blocks = structure_blocks;
+        report.objects = objects;
         top.packs = self
             .addons
             .iter()

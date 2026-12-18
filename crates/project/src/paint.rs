@@ -30,16 +30,19 @@ pub enum Paint {
     /// More resources (true) or fewer (false) than on the rest of the map; density says how
     /// far: full density is four times as many, or none.
     Resources(bool),
+    /// One of the project's own sets of trees or objects, by id, with a density.
+    Objects(u32),
 }
 
 impl Paint {
-    pub fn layer_name(self) -> &'static str {
+    pub fn layer_name(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Paint::Terrain(_) => TERRAIN_LAYER,
-            Paint::Biome(_) => BIOME_LAYER,
-            Paint::Feature(f) => f.name(),
-            Paint::Cave(c) => c.name(),
-            Paint::Resources(_) => RESOURCES_LAYER,
+            Paint::Terrain(_) => TERRAIN_LAYER.into(),
+            Paint::Biome(_) => BIOME_LAYER.into(),
+            Paint::Feature(f) => f.name().into(),
+            Paint::Cave(c) => c.name().into(),
+            Paint::Resources(_) => RESOURCES_LAYER.into(),
+            Paint::Objects(id) => crate::objects::layer_name(id).into(),
         }
     }
 
@@ -48,7 +51,7 @@ impl Paint {
         let ok = match self {
             Paint::Terrain(v) => (1..=ground_types).contains(&(v as usize)),
             Paint::Biome(v) => (1..=BIOMES.len()).contains(&(v as usize)),
-            Paint::Feature(_) | Paint::Cave(_) | Paint::Resources(_) => true,
+            Paint::Feature(_) | Paint::Cave(_) | Paint::Resources(_) | Paint::Objects(_) => true,
         };
         if ok {
             Ok(())
@@ -95,11 +98,18 @@ impl Project {
         shape: &Shape,
     ) -> Result<Vec<(i32, i32)>> {
         dab.paint.check(self.ground_type_count())?;
+        if let Paint::Objects(set) = dab.paint
+            && self.object_set(set).is_none()
+        {
+            return Err(crate::Error::Format(
+                "that set is no longer in the project".into(),
+            ));
+        }
         let name = dab.paint.layer_name();
-        let id = match self.layer_id(name) {
+        let id = match self.layer_id(&name) {
             Some(id) => id,
             None if dab.erase => return Ok(Vec::new()),
-            None => self.add_layer(name),
+            None => self.add_layer(&name),
         };
         let r = dab.radius.max(0.5);
         let reach = shape.reach(r);
@@ -155,7 +165,7 @@ impl Project {
                         // Back to the map's amount: take the paint away.
                         if dab.erase && n == normal { 0 } else { n as u8 }
                     }
-                    Paint::Feature(_) | Paint::Cave(_) => {
+                    Paint::Feature(_) | Paint::Cave(_) | Paint::Objects(_) => {
                         let k = (dab.strength * weight).clamp(0.0, 1.0);
                         if k <= 0.0 {
                             continue;

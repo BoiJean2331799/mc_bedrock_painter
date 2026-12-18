@@ -114,8 +114,8 @@ export interface Dab {
 }
 
 export interface PaintDab {
-  layer: "terrain" | "biome" | "feature" | "cave" | "resources";
-  /** The ground type or biome (1-based), or the tree or plant id. */
+  layer: "terrain" | "biome" | "feature" | "cave" | "resources" | "objects";
+  /** The ground type or biome (1-based), the tree or plant id, or your own set's id. */
   value: number;
   x: number;
   z: number;
@@ -206,6 +206,7 @@ export interface ExportReport {
   trees: number;
   plants: number;
   scattered: number;
+  objects: number;
   structures: number;
   packs: number;
   cave_blocks: number;
@@ -229,6 +230,30 @@ export interface UpdateReport {
 }
 
 export type Ground = "fill" | "flatten" | "as_is";
+
+/** One structure a set of your own trees or objects can place, and how often it is picked (0 to 1). */
+export interface Variant {
+  structure: string;
+  chance: number;
+}
+
+/** A set of your own trees ("tree") or scattered objects ("scatter"). */
+export interface ObjectSet {
+  id: number;
+  name: string;
+  kind: "tree" | "scatter";
+  variants: Variant[];
+  /** How many there are at full density, 0 to 1. */
+  amount: number;
+  random_turn: boolean;
+  sink: number;
+}
+
+export interface ObjectSets {
+  id: number | null;
+  sets: ObjectSet[];
+  info: Info;
+}
 
 export interface StructureInfo {
   name: string;
@@ -345,6 +370,11 @@ export const api = {
     invoke<ArrayBuffer>("structure_top", { name, turn, mirror }),
   structureBlocks: (x0: number, z0: number, w: number, h: number) =>
     invoke<ArrayBuffer>("structure_blocks", { x0, z0, w, h }),
+  objectSets: () => invoke<ObjectSet[]>("object_sets"),
+  addObjectSet: (name: string, kind: ObjectSet["kind"]) => invoke<ObjectSets>("add_object_set", { name, kind }),
+  updateObjectSet: (set: ObjectSet) => invoke<ObjectSets>("update_object_set", { set }),
+  removeObjectSet: (id: number) => invoke<ObjectSets>("remove_object_set", { id }),
+  addObjectVariants: (id: number, paths: string[]) => invoke<ObjectSets>("add_object_variants", { id, paths }),
   packs: () => invoke<PackInfo[]>("packs"),
   /** Adds an add-on and returns the names of its packs. */
   addAddon: (path: string) => invoke<string[]>("add_addon", { path }),

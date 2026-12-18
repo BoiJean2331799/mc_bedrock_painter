@@ -6,6 +6,7 @@ import {
   api,
   BRUSH_THUMB,
   errorText,
+  type Beyond,
   type BrushItem,
   type Dab,
   type ErodeRequest,
@@ -558,6 +559,7 @@ const formatField = () => exportForm.elements.namedItem("format") as HTMLSelectE
 // The last world folder exported or updated, offered first when updating again.
 let lastWorldFolder: string | null = null;
 
+const beyondField = () => exportForm.elements.namedItem("beyond") as HTMLSelectElement;
 const zipFolderField = () => exportForm.elements.namedItem("zipfolder") as HTMLInputElement;
 
 function showExportHint() {
@@ -565,7 +567,7 @@ function showExportHint() {
   const update = format === "update";
   $("zip-folder-row").hidden = format !== "zip";
   $("export-hint").innerHTML = update
-    ? "Pick a world folder you exported before, where it is now (your server's <code>worlds</code> folder or a copy). Only the chunks you changed since then are rewritten, so what players built everywhere else stays. The world keeps its own name and game mode. Close the world in the game or stop the server first."
+    ? "Pick a world folder you exported before, where it is now (your server's <code>worlds</code> folder or a copy). Only the chunks you changed since then are rewritten, so what players built everywhere else stays. The world keeps its own name, game mode and what lies past the map. Close the world in the game or stop the server first."
     : format === "folder"
       ? "A world folder goes in your server's <code>worlds</code> folder."
       : format === "zip"
@@ -585,6 +587,7 @@ function exportWorld() {
   const s = info.settings;
   (exportForm.elements.namedItem("name") as HTMLInputElement).value = s.name;
   (exportForm.elements.namedItem("mode") as HTMLSelectElement).value = s.game_mode;
+  beyondField().value = s.beyond ?? "void";
   (exportForm.elements.namedItem("sea") as HTMLInputElement).value = String(s.sea_level);
   (exportForm.elements.namedItem("snow") as HTMLInputElement).value =
     s.snow_line === null ? "" : String(s.snow_line);
@@ -605,6 +608,7 @@ exportForm.addEventListener("submit", async (e) => {
     game_mode: (exportForm.elements.namedItem("mode") as HTMLSelectElement).value as Mode,
     sea_level: num(exportForm, "sea"),
     snow_line: optionalNum(exportForm, "snow"),
+    beyond: beyondField().value as Beyond,
   };
   try {
     update(await api.setSettings(settings));

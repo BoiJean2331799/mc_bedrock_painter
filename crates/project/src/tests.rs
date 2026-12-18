@@ -141,6 +141,7 @@ fn save_open_and_load_tiles_only_when_used() {
         snow_line: Some(100),
         game_mode: Mode::Survival,
         caves: Caves::default(),
+        beyond: bedrock::Beyond::Ocean,
     });
     let forest = p.add_layer("Forest");
     p.set_height(-300, 10, Some(66.25)).unwrap();
@@ -588,4 +589,23 @@ fn a_failed_export_leaves_nothing_behind() {
             .is_err()
     );
     assert!(!dir.exists());
+}
+
+#[test]
+fn what_lies_beyond_the_map_reads_as_the_void_in_older_projects() {
+    let old: Settings =
+        serde_json::from_str(r#"{"name":"Old","sea_level":62,"game_mode":"creative"}"#).unwrap();
+    assert_eq!(old.beyond, bedrock::Beyond::Void);
+    let ocean = Settings {
+        beyond: bedrock::Beyond::Ocean,
+        ..Settings::default()
+    };
+    let text = serde_json::to_string(&ocean).unwrap();
+    assert!(text.contains(r#""beyond":"ocean""#), "{text}");
+    let back: Settings = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.beyond, bedrock::Beyond::Ocean);
+    assert_eq!(
+        ocean.beyond,
+        Project::new(ocean.clone()).export_settings().beyond
+    );
 }

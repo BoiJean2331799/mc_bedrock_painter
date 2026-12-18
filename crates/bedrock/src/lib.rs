@@ -28,7 +28,7 @@ pub mod update;
 pub mod world;
 
 pub use block::{Block, blocks};
-pub use level_dat::GameMode;
+pub use level_dat::{Beyond, GameMode};
 pub use pack::{PackKind, WorldPack};
 pub use stream::{Export, Target, safe_folder_name};
 pub use structure::Structure;

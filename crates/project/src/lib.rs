@@ -122,6 +122,24 @@ pub struct Settings {
     /// How painted caves are carved. Projects from before caves get the defaults.
     #[serde(default)]
     pub caves: Caves,
+    /// What the game makes past the edge of the map: "void", "ocean", "plain" or "normal".
+    #[serde(default, with = "beyond_name")]
+    pub beyond: bedrock::Beyond,
+}
+
+/// Keeps [`bedrock::Beyond`] in the project file as its name. An unknown name reads as the
+/// void, the choice from before there was one.
+mod beyond_name {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(b: &bedrock::Beyond, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(b.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<bedrock::Beyond, D::Error> {
+        let name = String::deserialize(d)?;
+        Ok(bedrock::Beyond::from_name(&name).unwrap_or_default())
+    }
 }
 
 impl Default for Settings {
@@ -132,6 +150,7 @@ impl Default for Settings {
             snow_line: None,
             game_mode: Mode::Creative,
             caves: Caves::default(),
+            beyond: bedrock::Beyond::Void,
         }
     }
 }
@@ -329,6 +348,7 @@ impl Project {
                 GameMode::Adventure => Mode::Adventure,
             },
             caves: Caves::from(&import.caves),
+            beyond: import.beyond,
         });
         let heights = import.exact_heights(map);
         // The same placement as Grid::centred: the middle of the image on x = 0, z = 0.

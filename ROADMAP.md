@@ -108,7 +108,7 @@ Ideas suggested while building, worked on after the phases above.
   as a .zip, which browsers and file sharing keep as is, with an option to put it in a named
   folder inside the zip, ready to unzip into a server's `worlds` folder. Renaming the .zip to
   .mcworld still opens it in the game. (Suggested Dec 18, 2026)
-- What lies beyond the map: a choice in Export world for the land the game makes past the
+- **Done Dec 18, 2026.** What lies beyond the map: a choice in Export world for the land the game makes past the
   edge of the painted map. Endless ocean is the example: the game's flat world setting with
   its layers set to bedrock, stone, sand and water up to sea level, so the map stands as an
   island in water that never ends. Other choices: empty void, a flat plain, or the game's

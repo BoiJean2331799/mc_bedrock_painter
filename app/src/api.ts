@@ -33,7 +33,11 @@ export interface Settings {
   snow_line: number | null;
   game_mode: Mode;
   caves: Caves;
+  /** What the game makes past the edge of the map. */
+  beyond: Beyond;
 }
+
+export type Beyond = "void" | "ocean" | "plain" | "normal";
 
 export interface Info {
   settings: Settings;

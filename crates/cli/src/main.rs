@@ -18,13 +18,17 @@
 //!   bpaint check DIR
 //!       Reads a world folder back and prints what it holds.
 //!
+//! `--beyond void|ocean|plain|normal` sets what the game makes past the edge of the map
+//! (import, project new, project export, hello): empty void, an endless ocean up to the sea
+//! level, a flat grass plain, or the game's own terrain.
+//!
 //! OUTPUT is one of `--out DIR` (a world folder), `--mcworld FILE`, or `--zip FILE` (the
 //! same world as a .zip; add `--zip-folder NAME` to put it in a folder inside the zip).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use bedrock::{Export, GameMode, Target, World, blocks};
+use bedrock::{Beyond, Export, GameMode, Target, World, blocks};
 use project::Project;
 use terrain::{Heightmap, Settings};
 
@@ -52,18 +56,29 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "usage:
-  bpaint hello [OUTPUT] [--chunks N] [--name NAME] [--survival]
+  bpaint hello [OUTPUT] [--chunks N] [--name NAME] [--survival] [--beyond B]
   bpaint info HEIGHTMAP.png
   bpaint import HEIGHTMAP.png [OUTPUT] [--name NAME] [--survival]
       [--min-y Y] [--max-y Y] [--keep-range] [--sea-level Y] [--snow-line Y]
-      [--scale F | --size WxH] [--blur R]
+      [--scale F | --size WxH] [--blur R] [--beyond B]
   bpaint island FILE.png [--size N] [--seed N]
   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
   bpaint project info FILE.bpaint
-  bpaint project export FILE.bpaint [OUTPUT]
+  bpaint project export FILE.bpaint [OUTPUT] [--beyond B]
   bpaint project update FILE.bpaint WORLD_FOLDER
   bpaint check DIR
-OUTPUT: --out DIR | --mcworld FILE | --zip FILE [--zip-folder NAME]";
+OUTPUT: --out DIR | --mcworld FILE | --zip FILE [--zip-folder NAME]
+B (past the map edge): void | ocean | plain | normal";
+
+/// Reads `--beyond`, if given.
+fn beyond(args: &[String]) -> Result<Option<Beyond>, String> {
+    flag(args, "--beyond")
+        .map(|v| {
+            Beyond::from_name(v)
+                .ok_or_else(|| format!("--beyond is void, ocean, plain or normal, not {v}"))
+        })
+        .transpose()
+}
 
 /// Reads `--flag value` pairs.
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -213,6 +228,7 @@ fn prepare_import(args: &[String]) -> Result<(Heightmap, Settings), String> {
         } else {
             GameMode::Creative
         },
+        beyond: beyond(args)?.unwrap_or(defaults.beyond),
         ..defaults
     };
     Ok((map, settings))
@@ -327,6 +343,7 @@ fn project_info(args: &[String]) -> Result<(), String> {
         println!("  Snow line: {snow}");
     }
     println!("  Game mode: {:?}", s.game_mode);
+    println!("  Past the map edge: {}", s.beyond.name());
     let tiles = project.tile_keys();
     println!("  Tiles: {} (128 x 128 blocks each)", tiles.len());
     if !project.layers().is_empty() {
@@ -358,6 +375,9 @@ fn project_info(args: &[String]) -> Result<(), String> {
 
 fn project_export(args: &[String]) -> Result<(), String> {
     let (_, mut project) = open_project(args)?;
+    if let Some(b) = beyond(args)? {
+        project.settings.beyond = b;
+    }
     let start = std::time::Instant::now();
     let target = target(args, "exported_world");
     let done = project
@@ -423,6 +443,11 @@ fn hello(args: &[String]) -> Result<(), String> {
     let mut world = World::new(name);
     if args.iter().any(|a| a == "--survival") {
         world.game_mode = GameMode::Survival;
+    }
+    if let Some(b) = beyond(args)? {
+        world.beyond = b;
+        // The hello world's ground is at y = 64.
+        world.sea_level = 63;
     }
     build_hello(&mut world, chunks);
     save(&world, args, "hello_world")

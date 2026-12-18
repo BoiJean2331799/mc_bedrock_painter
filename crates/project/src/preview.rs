@@ -33,6 +33,7 @@ impl Project {
             snow_line: self.settings.snow_line,
             game_mode: self.settings.game_mode.into(),
             caves: (&self.settings.caves).into(),
+            beyond: self.settings.beyond,
             ..terrain::Settings::default()
         }
     }

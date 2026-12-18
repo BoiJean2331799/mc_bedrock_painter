@@ -91,7 +91,11 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    file or a world folder for a server, with the world name, game mode, sea level and snow
    line. A `.zip` holds the same world as a `.mcworld` (rename it to open it in the game);
    tick **Put the world in a folder inside the zip** to get a folder named after the world,
-   ready to unzip into a server's `worlds` folder.
+   ready to unzip into a server's `worlds` folder. **Past the map edge** picks what the game
+   makes beyond the painted map: an empty void (the default), an endless ocean (water up to
+   the sea level over sand 18 blocks down), a flat grass plain one block above the sea, or
+   Minecraft's own terrain. It is kept in the project; Update a world folder leaves the
+   world's own choice as it was.
    **Update a world folder** goes back to a world folder you exported before (a server's
    world, or one in the game's `minecraftWorlds` folder) and rewrites only the chunks you
    changed since, so what players built everywhere else stays. Close the world or stop the
@@ -172,6 +176,7 @@ prints the image's size, bit depth and value range. `import` builds the world:
 | `--blur R` | 0 | Smooth the heights; 8-bit images often need 1 or 2 to hide steps |
 | `--out DIR`, `--mcworld FILE` or `--zip FILE` (with `--zip-folder NAME` to put the world in a folder inside it) | `imported_world` folder | Where to save |
 | `--name NAME`, `--survival` | file name, creative | World name and game mode |
+| `--beyond void\|ocean\|plain\|normal` | void | What the game makes past the edge of the map |
 
 16-bit grey PNGs give the smoothest slopes. 8-bit and colour PNGs work too; colour is read as
 the average of red, green and blue.

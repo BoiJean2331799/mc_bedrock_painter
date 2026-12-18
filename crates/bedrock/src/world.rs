@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::block::Block;
 use crate::keys::{self, Dimension, Tag as KeyTag};
-use crate::level_dat::{GameMode, LevelSettings};
+use crate::level_dat::{Beyond, GameMode, LevelSettings};
 use crate::nbt::{Compound, Tag as NbtTag};
 use crate::subchunk::{self, Layer};
 
@@ -295,6 +295,10 @@ pub struct World {
     pub name: String,
     pub game_mode: GameMode,
     pub seed: i64,
+    /// What the game makes past the chunks this world holds.
+    pub beyond: Beyond,
+    /// The sea level the endless ocean and the plain past the map follow.
+    pub sea_level: i32,
     /// Where players appear. When unset, the middle of the world, on top of the ground.
     pub spawn: Option<(i32, i32, i32)>,
     /// Add-on packs written into the world's own pack folders and turned on for it.
@@ -313,6 +317,8 @@ impl World {
             name: name.to_string(),
             game_mode: GameMode::Creative,
             seed: 0,
+            beyond: Beyond::Void,
+            sea_level: 62,
             spawn: None,
             packs: Vec::new(),
             registry: vec![air],
@@ -632,6 +638,8 @@ impl World {
             game_mode: self.game_mode,
             seed: self.seed,
             last_played: now,
+            beyond: self.beyond,
+            sea_level: self.sea_level,
         }
     }
 

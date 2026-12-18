@@ -2,7 +2,7 @@
 //! lands on x = 0, z = 0. Chunks are built on every core at once.
 
 use bedrock::world::{MAX_Y, MIN_Y, biomes};
-use bedrock::{Block, Chunk, GameMode, World};
+use bedrock::{Beyond, Block, Chunk, GameMode, World};
 use rayon::prelude::*;
 
 use crate::caves::{Amounts, Cave, CaveSettings, Fill};
@@ -29,6 +29,8 @@ pub struct Settings {
     pub game_mode: GameMode,
     /// How painted caves are carved.
     pub caves: CaveSettings,
+    /// What the game makes past the edge of the map.
+    pub beyond: Beyond,
 }
 
 impl Default for Settings {
@@ -42,6 +44,7 @@ impl Default for Settings {
             snow_line: None,
             game_mode: GameMode::Creative,
             caves: CaveSettings::default(),
+            beyond: Beyond::Void,
         }
     }
 }
@@ -385,6 +388,8 @@ pub fn generate_strips(
     let (spawn, report) = total.finish(settings)?;
     let mut top = World::new(&settings.name);
     top.game_mode = settings.game_mode;
+    top.beyond = settings.beyond;
+    top.sea_level = settings.sea_level;
     top.spawn = Some(spawn);
     Ok((top, report))
 }
@@ -477,6 +482,8 @@ fn build(
     check_sea_level(settings)?;
     let mut world = World::new(&settings.name);
     world.game_mode = settings.game_mode;
+    world.beyond = settings.beyond;
+    world.sea_level = settings.sea_level;
     let ids = Palette::register(&mut world);
     let rules = Rules::new(settings.sea_level, settings.resolved_snow_line());
 

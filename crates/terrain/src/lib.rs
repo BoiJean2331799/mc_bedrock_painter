@@ -13,6 +13,7 @@ pub mod erode;
 pub mod generate;
 pub mod heightmap;
 pub mod island;
+pub mod landscape;
 pub mod paint;
 pub mod surface;
 

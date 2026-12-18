@@ -15,6 +15,7 @@ use tauri::ipc::Response;
 use terrain::Heightmap;
 use terrain::caves::Cave;
 use terrain::erode::{Hydraulic, Thermal, talus_for_angle};
+use terrain::landscape::{Kind as LandKind, Landscape};
 use terrain::paint::{BIOMES, Feature, TERRAINS};
 
 #[derive(Default)]
@@ -211,6 +212,92 @@ async fn new_flat(
         let info = info_of(&project);
         lock(&state).project = Some(project);
         Ok(info)
+    })
+    .await
+}
+
+/// A made-up landscape, as the New dialog's Generate tab gives it.
+#[derive(Deserialize)]
+struct LandOptions {
+    kind: String,
+    seed: u32,
+    width: usize,
+    length: usize,
+    min_y: i32,
+    max_y: i32,
+    sea_level: i32,
+    roughness: f32,
+}
+
+impl LandOptions {
+    fn landscape(&self) -> Result<Landscape, String> {
+        let land = Landscape {
+            kind: LandKind::from_name(&self.kind).ok_or("unknown kind of land")?,
+            seed: self.seed,
+            width: self.width,
+            length: self.length,
+            min_y: self.min_y,
+            max_y: self.max_y,
+            sea_level: self.sea_level,
+            roughness: self.roughness,
+        };
+        land.check()?;
+        Ok(land)
+    }
+}
+
+#[derive(Serialize)]
+struct LandPreview {
+    width: usize,
+    length: usize,
+    /// Heights in whole blocks, in row order.
+    heights: Vec<i16>,
+}
+
+/// A quick look at a made-up landscape, at most `size` cells across.
+#[tauri::command(async)]
+fn landscape_preview(land: LandOptions, size: usize) -> Result<LandPreview, String> {
+    let (width, length, heights) = land.landscape()?.preview(size.clamp(16, 1024));
+    Ok(LandPreview {
+        width,
+        length,
+        heights: heights.iter().map(|&h| h.round() as i16).collect(),
+    })
+}
+
+#[tauri::command]
+async fn new_generated(
+    state: State<'_, Shared>,
+    land: LandOptions,
+    name: String,
+    snow_line: Option<i32>,
+) -> Result<Info, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let land = land.landscape()?;
+        let settings = Settings {
+            name,
+            sea_level: land.sea_level,
+            snow_line: Some(snow_line.unwrap_or(land.snow_line())),
+            ..Settings::default()
+        };
+        let project = Project::generated(settings, &land).map_err(|e| e.to_string())?;
+        let info = info_of(&project);
+        lock(&state).project = Some(project);
+        Ok(info)
+    })
+    .await
+}
+
+/// Saves the ground height as a 16-bit grey PNG and gives the y of black and white.
+#[tauri::command]
+async fn export_heightmap(state: State<'_, Shared>, path: String) -> Result<(i32, i32), String> {
+    let state = state.inner().clone();
+    background(move || {
+        with_project(&state, |p| {
+            p.save_heightmap(&PathBuf::from(path))
+                .map_err(|e| e.to_string())
+        })
     })
     .await
 }
@@ -1280,6 +1367,9 @@ pub fn run() {
             heightmap_info,
             new_from_heightmap,
             new_flat,
+            landscape_preview,
+            new_generated,
+            export_heightmap,
             open_project,
             save_project,
             set_settings,

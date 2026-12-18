@@ -64,8 +64,11 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 ## Backlog: ideas for later
 Ideas suggested while building, worked on after the phases above.
 
-- Heightmap generator: New > Generate (size, seed, shape, roughness, sea, live preview) and
-  Export heightmap PNG from any project. (Suggested Dec 17, 2026)
+- **Done Dec 18, 2026.** Heightmap generator: New > Generate (size, seed, shape, roughness, sea, live preview) and
+  Export heightmap PNG from any project. (Suggested Dec 17, 2026) **Done:** five kinds of land
+  (island, islands, continent, mountains, hills), pattern number, roughness, size, heights
+  and sea level, with a live picture; Save as: Heightmap picture in Export world;
+  `bpaint landscape`, `project new --generate` and `project heightmap`.
 - Structure editor and converter: the structure editor already built (open, edit and save
   .mcstructure and Java .nbt) as a second window of the app. Same Vite, TypeScript and three.js
   stack, so it can come in nearly as is; saving moves to the app's save dialog, three.js goes to

@@ -153,6 +153,26 @@ export interface PackInfo {
   bytes: number;
 }
 
+/** A made-up landscape (see terrain::landscape). */
+export interface LandOptions {
+  kind: "island" | "islands" | "continent" | "mountains" | "hills";
+  seed: number;
+  width: number;
+  length: number;
+  min_y: number;
+  max_y: number;
+  sea_level: number;
+  /** 0 (smooth) to 1 (rough). */
+  roughness: number;
+}
+
+export interface LandPreview {
+  width: number;
+  length: number;
+  /** Whole-block heights in row order. */
+  heights: number[];
+}
+
 export interface ExportReport {
   chunks: number;
   water: number;
@@ -278,6 +298,12 @@ export const api = {
   /** `zipFolder` names a folder inside a .zip to hold the world; only for "zip". */
   exportWorld: (path: string, format: "mcworld" | "zip" | "folder", zipFolder: string | null) =>
     invoke<ExportReport>("export_world", { path, format, zipFolder }),
+  /** Saves the ground height as a 16-bit PNG; gives the y of black and white. */
+  exportHeightmap: (path: string) => invoke<[number, number]>("export_heightmap", { path }),
+  landscapePreview: (land: LandOptions, size: number) =>
+    invoke<LandPreview>("landscape_preview", { land, size }),
+  newGenerated: (land: LandOptions, name: string, snowLine: number | null) =>
+    invoke<Info>("new_generated", { land, name, snowLine }),
   updateWorld: (path: string) => invoke<UpdateReport>("update_world", { path }),
 };
 

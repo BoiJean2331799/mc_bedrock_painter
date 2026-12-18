@@ -173,6 +173,7 @@
         <h2>New project</h2>
         <div class="tabs">
           <label><input type="radio" name="kind" value="heightmap" checked /> From a heightmap</label>
+          <label><input type="radio" name="kind" value="generate" /> Generate</label>
           <label><input type="radio" name="kind" value="flat" /> Flat</label>
         </div>
         <label class="field">World name <input name="name" value="My world" required /></label>
@@ -187,18 +188,41 @@
             <label class="field">Highest y <input name="max_y" type="number" value="140" /></label>
             <label class="field">Sea level <input name="hm_sea" type="number" value="62" /></label>
             <label class="field">Snow line <input name="snow" type="number" placeholder="automatic" /></label>
-          <label class="field">Past the map edge
-            <select name="beyond">
-              <option value="void">Empty void</option>
-              <option value="ocean">Endless ocean</option>
-              <option value="plain">Flat grass plain</option>
-              <option value="normal">Minecraft's own terrain</option>
-            </select>
-          </label>
             <label class="field">Scale <input name="scale" type="number" value="1" step="0.25" min="0.25" max="16" /></label>
             <label class="field">Blur <input name="blur" type="number" value="0" min="0" max="32" /></label>
           </div>
           <label class="check"><input name="keep_range" type="checkbox" /> Keep the image's full range (black is the lowest y, white the highest)</label>
+        </fieldset>
+
+        <fieldset id="gen-fields" hidden>
+          <div class="gen">
+            <canvas id="gen-preview" width="220" height="220" aria-label="How the land will look"></canvas>
+            <div class="gen-side">
+              <label class="field">Land
+                <select name="land">
+                  <option value="island">One big island</option>
+                  <option value="islands">Many islands</option>
+                  <option value="continent">Continent</option>
+                  <option value="mountains">Mountains</option>
+                  <option value="hills">Rolling hills</option>
+                </select>
+              </label>
+              <div class="row">
+                <label class="field">Pattern <input name="seed" type="number" min="0" max="999999" value="1" /></label>
+                <button type="button" id="gen-reroll" title="Try another pattern">Another</button>
+              </div>
+              <label class="slider"><span>Roughness <output id="gen-rough-out">50</output></span>
+                <input name="roughness" id="gen-rough" type="range" min="0" max="100" value="50" /></label>
+            </div>
+          </div>
+          <div class="grid">
+            <label class="field">Width (blocks) <input name="gen_width" type="number" value="1024" min="16" max="16384" /></label>
+            <label class="field">Length (blocks) <input name="gen_length" type="number" value="1024" min="16" max="16384" /></label>
+            <label class="field">Lowest y <input name="gen_min" type="number" value="30" /></label>
+            <label class="field">Highest y <input name="gen_max" type="number" value="180" /></label>
+            <label class="field">Sea level <input name="gen_sea" type="number" value="62" /></label>
+          </div>
+          <p class="hint">Each pattern number gives other land of the same kind. Hills and ridges keep their size on any map, so a bigger map gets more of them.</p>
         </fieldset>
 
         <fieldset id="flat-fields" hidden>
@@ -302,6 +326,7 @@
               <option value="zip">.zip file</option>
               <option value="folder">World folder (for a server)</option>
               <option value="update">Update a world folder</option>
+              <option value="heightmap">Heightmap picture (.png)</option>
             </select>
           </label>
         </div>

@@ -363,6 +363,104 @@ impl Project {
         Ok(project)
     }
 
+    /// A project holding a made-up landscape, centred on x = 0, z = 0.
+    pub fn generated(settings: Settings, land: &terrain::landscape::Landscape) -> Result<Self> {
+        land.check().map_err(Error::Format)?;
+        let mut project = Project::new(settings);
+        let (x0, z0) = (-(land.width as i32 / 2), -(land.length as i32 / 2));
+        // A band of rows at a time, so the heights are never all in memory twice.
+        for first in (0..land.length).step_by(TILE) {
+            let count = TILE.min(land.length - first);
+            let heights = land.rows(first, count);
+            for (i, &h) in heights.iter().enumerate() {
+                let (px, pz) = (i % land.width, first + i / land.width);
+                project.set_height(x0 + px as i32, z0 + pz as i32, Some(h))?;
+            }
+        }
+        Ok(project)
+    }
+
+    /// Writes the ground height as a 16-bit grey PNG, cropped to the columns that have
+    /// ground, and gives the heights that black and white stand for: importing the picture
+    /// with those as the lowest and highest y, keeping its full range, gives the same
+    /// ground back (to within 1/256 of a block). Columns with no ground are black.
+    pub fn save_heightmap(&mut self, path: &Path) -> Result<(i32, i32)> {
+        let area = self.export_area()?;
+        let (lo, hi) = (f32::MAX, f32::MIN);
+        let mut range = (lo, hi);
+        let mut bounds = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        self.each_height(
+            area.x0,
+            area.x0 + area.width as i32,
+            area.z0,
+            area.height,
+            |x, z, h| {
+                if let Some(h) = h {
+                    range = (range.0.min(h), range.1.max(h));
+                    bounds = (
+                        bounds.0.min(x),
+                        bounds.1.max(x),
+                        bounds.2.min(z),
+                        bounds.3.max(z),
+                    );
+                }
+            },
+        )?;
+        if range.0 > range.1 {
+            return Err(Error::Format("the project has no ground".into()));
+        }
+        let lo = range.0.floor() as i32;
+        let hi = (range.1.ceil() as i32).max(lo + 1);
+        let span = (hi - lo) as f32;
+        let (x0, x1, z0, z1) = bounds;
+        let (width, height) = ((x1 - x0 + 1) as usize, (z1 - z0 + 1) as usize);
+
+        let file = BufWriter::new(File::create(path)?);
+        let mut encoder = png::Encoder::new(file, width as u32, height as u32);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        let png_error = |e: png::EncodingError| Error::Format(format!("PNG: {e}"));
+        let mut writer = encoder.write_header().map_err(png_error)?;
+        let mut stream = writer.stream_writer().map_err(png_error)?;
+        let mut bytes = Vec::with_capacity(width * 2);
+        let mut failed = None;
+        self.each_height(x0, x1 + 1, z0, height, |x, _, h| {
+            let v = h.map_or(0.0, |h| (h - lo as f32) / span * 65535.0);
+            bytes.extend((v.round().clamp(0.0, 65535.0) as u16).to_be_bytes());
+            if x == x1 && failed.is_none() {
+                failed = stream.write_all(&bytes).err();
+                bytes.clear();
+            }
+        })?;
+        if let Some(e) = failed {
+            return Err(e.into());
+        }
+        stream.finish().map_err(png_error)?;
+        Ok((lo, hi))
+    }
+
+    /// Calls `f` with every column's height from x `x0` up to `x1` and `rows` rows down
+    /// from z `z0`, row by row. Saved tiles are let go after each row of tiles, so a big
+    /// map is never all in memory.
+    fn each_height(
+        &mut self,
+        x0: i32,
+        x1: i32,
+        z0: i32,
+        rows: usize,
+        mut f: impl FnMut(i32, i32, Option<f32>),
+    ) -> Result<()> {
+        for z in z0..z0 + rows as i32 {
+            for x in x0..x1 {
+                f(x, z, self.height(x, z)?);
+            }
+            if (z + 1).rem_euclid(TILE as i32) == 0 {
+                self.unload_saved_tiles();
+            }
+        }
+        Ok(())
+    }
+
     /// A flat project, `width` x `height` columns at height `y`, centred on x = 0, z = 0.
     pub fn flat(settings: Settings, width: usize, height: usize, y: f32) -> Result<Self> {
         if width == 0 || height == 0 || width > 16384 || height > 16384 {

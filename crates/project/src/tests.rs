@@ -609,3 +609,51 @@ fn what_lies_beyond_the_map_reads_as_the_void_in_older_projects() {
         Project::new(ocean.clone()).export_settings().beyond
     );
 }
+
+#[test]
+fn a_generated_project_holds_the_landscape_centred_on_the_middle() {
+    let land = terrain::landscape::Landscape {
+        width: 200,
+        length: 150,
+        ..Default::default()
+    };
+    let mut p = Project::generated(Settings::default(), &land).unwrap();
+    // Column (0, 0) of the landscape is the map's top left corner, at x -100, z -75.
+    let h = p.height(-100, -75).unwrap().unwrap();
+    assert!((h - land.height(0.5, 0.5)).abs() < 0.01, "{h}");
+    let h = p.height(99, 74).unwrap().unwrap();
+    assert!((h - land.height(199.5, 149.5)).abs() < 0.01, "{h}");
+    assert_eq!(p.height(100, 0).unwrap(), None);
+    assert_eq!(p.height(0, -76).unwrap(), None);
+    let bad = terrain::landscape::Landscape {
+        sea_level: 200,
+        ..land
+    };
+    assert!(Project::generated(Settings::default(), &bad).is_err());
+}
+
+#[test]
+fn a_saved_heightmap_brings_the_same_ground_back() {
+    let mut p = Project::from_heightmap(&hill(150, 90), &whole_block_import()).unwrap();
+    p.set_height(3, 4, Some(97.25)).unwrap();
+    let png = temp("heightmap").with_extension("png");
+    let (lo, hi) = p.save_heightmap(&png).unwrap();
+    assert_eq!((lo, hi), (40, 98));
+    let map = Heightmap::load_png(&png).unwrap();
+    // Cropped to the ground, not the 256 x 128 export area.
+    assert_eq!((map.width, map.height), (150, 90));
+    let again = terrain::Settings {
+        min_y: lo,
+        max_y: hi,
+        ..whole_block_import()
+    };
+    let mut back = Project::from_heightmap(&map, &again).unwrap();
+    for (x, z) in [(-75, -45), (0, 0), (3, 4), (74, 44), (-20, 30)] {
+        let (a, b) = (
+            p.height(x, z).unwrap().unwrap(),
+            back.height(x, z).unwrap().unwrap(),
+        );
+        assert!((a - b).abs() < 1.0 / 256.0, "{x} {z}: {a} {b}");
+    }
+    let _ = fs::remove_file(png);
+}

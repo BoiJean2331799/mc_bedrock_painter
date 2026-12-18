@@ -28,8 +28,12 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 
 ### Use
 
-1. **New** makes a project from a heightmap picture (the same options as `bpaint import`) or
-   a flat world.
+1. **New** makes a project from a heightmap picture (the same options as `bpaint import`),
+   from made-up land, or a flat world. **Generate** makes up the land: one big island, many
+   islands, a continent, mountains or rolling hills, with a pattern number (each gives other
+   land of the same kind), roughness, size, lowest and highest y and sea level. A small
+   picture shows the land as you change them. Hills and ridges keep their size in blocks,
+   so a bigger map gets more of them.
 2. Paint with the left mouse button. Hold it still to keep working.
    - **Raise** and **Lower** add or remove ground; **Smooth** evens out bumps;
      **Flatten** levels to the height where the stroke started; **Noise** adds rough bumps;
@@ -100,7 +104,9 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    makes beyond the painted map: an empty void (the default), an endless ocean (water up to
    the sea level over sand 18 blocks down), a flat grass plain one block above the sea, or
    Minecraft's own terrain. It is kept in the project; Update a world folder leaves the
-   world's own choice as it was.
+   world's own choice as it was. **Save as: Heightmap picture** saves the ground height
+   alone as a 16-bit grey PNG, for other tools or a new project; the message after says
+   which y black and white stand for.
    **Update a world folder** goes back to a world folder you exported before (a server's
    world, or one in the game's `minecraftWorlds` folder) and rewrites only the chunks you
    changed since, so what players built everywhere else stays. Close the world or stop the
@@ -207,11 +213,14 @@ seconds and under 300 MB; 8192 x 8192 about 110 seconds; the largest map, 16384 
 ## Projects
 
 A project is the map you work on, saved as one `.bpaint` file, separate from the world it
-exports to. The app opens and saves these, and `bpaint` can make one from a heightmap and
-export it.
+exports to. The app opens and saves these, and `bpaint` can make one from a heightmap or
+made-up land and export it.
 
 ```
 cargo run --release -p bpaint -- project new island.bpaint --from island.png --name "Painter Island"
+cargo run --release -p bpaint -- project new peaks.bpaint --generate mountains --seed 4 --size 2048x2048
+cargo run --release -p bpaint -- project heightmap peaks.bpaint peaks.png
+cargo run --release -p bpaint -- landscape islands.png --kind islands --seed 9
 cargo run --release -p bpaint -- project info island.bpaint
 cargo run --release -p bpaint -- project export island.bpaint --mcworld island.mcworld
 cargo run --release -p bpaint -- project update island.bpaint "worlds/Painter Island"
@@ -221,7 +230,12 @@ cargo run --release -p bpaint -- project update island.bpaint "worlds/Painter Is
 export leaves a `bedrock_painter.txt` in the world with a fingerprint of each chunk). Chunks
 players built in stay as they are, unless you painted over them.
 
-`project new` takes the same options as `import`. Exporting a project builds exactly the same
+`project new --generate` takes a kind of land (island, islands, continent, mountains or
+hills) and `--seed`, `--size WxL`, `--min-y`, `--max-y`, `--sea-level` and `--roughness 0-1`;
+`landscape` saves the same land as a 16-bit heightmap instead. `project heightmap` saves a
+project's ground as a heightmap and says which y black and white stand for.
+
+`project new --from` takes the same options as `import`. Exporting a project builds exactly the same
 blocks as importing the heightmap directly.
 
 Inside, the map is split into tiles of 128 x 128 columns. Each column has a height kept to

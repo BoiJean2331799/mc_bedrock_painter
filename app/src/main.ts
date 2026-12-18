@@ -13,6 +13,7 @@ import {
   type Fade,
   type Ground,
   type Info,
+  type LandOptions,
   type Mode,
   type PackInfo,
   type PaintDab,
@@ -437,15 +438,105 @@ const newDialog = $<HTMLDialogElement>("new-dialog");
 const newForm = $<HTMLFormElement>("new-form");
 let heightmapPath: string | null = null;
 
-function newKind(): "heightmap" | "flat" {
-  return (newForm.elements.namedItem("kind") as RadioNodeList).value as "heightmap" | "flat";
+type NewKind = "heightmap" | "generate" | "flat";
+function newKind(): NewKind {
+  return (newForm.elements.namedItem("kind") as RadioNodeList).value as NewKind;
 }
 newForm.querySelectorAll<HTMLInputElement>("input[name=kind]").forEach((r) =>
   r.addEventListener("change", () => {
     $("hm-fields").hidden = newKind() !== "heightmap";
+    $("gen-fields").hidden = newKind() !== "generate";
     $("flat-fields").hidden = newKind() !== "flat";
+    if (newKind() === "generate") showLandPreview();
   }),
 );
+
+// Generated land: a small picture of it redraws as the settings change.
+function landOptions(): LandOptions {
+  return {
+    kind: (newForm.elements.namedItem("land") as HTMLSelectElement).value as LandOptions["kind"],
+    seed: Math.max(0, Math.floor(num(newForm, "seed"))) || 0,
+    width: num(newForm, "gen_width"),
+    length: num(newForm, "gen_length"),
+    min_y: num(newForm, "gen_min"),
+    max_y: num(newForm, "gen_max"),
+    sea_level: num(newForm, "gen_sea"),
+    roughness: num(newForm, "roughness") / 100,
+  };
+}
+
+let previewTimer = 0;
+let previewAsked = 0;
+function showLandPreview() {
+  window.clearTimeout(previewTimer);
+  previewTimer = window.setTimeout(drawLandPreview, 120);
+}
+
+async function drawLandPreview() {
+  const land = landOptions();
+  const ask = ++previewAsked;
+  let p;
+  try {
+    p = await api.landscapePreview(land, 220);
+  } catch (e) {
+    $("new-error").textContent = errorText(e);
+    return;
+  }
+  if (ask !== previewAsked) return; // a newer picture is on its way
+  $("new-error").textContent = "";
+  const { width: w, length: l, heights: h } = p;
+  const img = new ImageData(w, l);
+  const sea = land.sea_level;
+  const snow = sea + ((land.max_y - sea) * 3) / 4;
+  const blocksPerCell = land.width / w;
+  for (let i = 0; i < w * l; i++) {
+    const y = h[i];
+    let c: number[];
+    if (y <= sea) {
+      const depth = Math.min(1, (sea - y) / Math.max(1, sea - land.min_y));
+      c = [40 - 25 * depth, 110 - 60 * depth, 200 - 80 * depth];
+    } else {
+      const x = i % w;
+      const right = x + 1 < w ? h[i + 1] : y;
+      const below = i + w < h.length ? h[i + w] : y;
+      const shade = clamp(1 + ((y - right) + (y - below)) * (0.5 / blocksPerCell), 0.6, 1.4);
+      const t = (y - sea) / Math.max(1, snow - sea);
+      const base =
+        y <= sea + 2
+          ? [220, 205, 150]
+          : y >= snow
+            ? [240, 244, 248]
+            : t < 0.55
+              ? [90, 160, 70]
+              : [140, 125, 100];
+      c = base.map((v) => v * shade);
+    }
+    img.data.set([c[0], c[1], c[2], 255], i * 4);
+  }
+  const small = document.createElement("canvas");
+  small.width = w;
+  small.height = l;
+  small.getContext("2d")!.putImageData(img, 0, 0);
+  const canvas = $<HTMLCanvasElement>("gen-preview");
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const k = Math.min(canvas.width / w, canvas.height / l);
+  const [dw, dl] = [w * k, l * k];
+  ctx.drawImage(small, (canvas.width - dw) / 2, (canvas.height - dl) / 2, dw, dl);
+}
+
+for (const name of ["land", "seed", "roughness", "gen_width", "gen_length", "gen_min", "gen_max", "gen_sea"]) {
+  (newForm.elements.namedItem(name) as HTMLElement).addEventListener("input", showLandPreview);
+}
+$("gen-rough").addEventListener("input", () => {
+  $("gen-rough-out").textContent = $<HTMLInputElement>("gen-rough").value;
+});
+$("gen-reroll").addEventListener("click", () => {
+  (newForm.elements.namedItem("seed") as HTMLInputElement).value = String(
+    Math.floor(Math.random() * 1000000),
+  );
+  showLandPreview();
+});
 
 $("hm-choose").addEventListener("click", async () => {
   const path = await open({
@@ -514,6 +605,19 @@ newForm.addEventListener("submit", async (e) => {
     newDialog.close();
     const next = await withBusy("Building the project…", () => api.newFromHeightmap(options));
     if (next) loaded(next);
+  } else if (newKind() === "generate") {
+    const land = landOptions();
+    if (!(land.width >= 16 && land.length >= 16 && land.width <= 16384 && land.length <= 16384)) {
+      $("new-error").textContent = "Width and length must be between 16 and 16384 blocks.";
+      return;
+    }
+    if (!(land.min_y < land.sea_level && land.sea_level < land.max_y)) {
+      $("new-error").textContent = "The sea level must be between the lowest and highest y.";
+      return;
+    }
+    newDialog.close();
+    const next = await withBusy("Making the land…", () => api.newGenerated(land, name, null));
+    if (next) loaded(next);
   } else {
     const width = num(newForm, "width");
     const length = num(newForm, "length");
@@ -575,8 +679,11 @@ const zipFolderField = () => exportForm.elements.namedItem("zipfolder") as HTMLI
 function showExportHint() {
   const format = formatField().value;
   const update = format === "update";
+  const heightmap = format === "heightmap";
   $("zip-folder-row").hidden = format !== "zip";
-  $("export-hint").innerHTML = update
+  $("export-hint").innerHTML = heightmap
+    ? "A 16-bit grey picture of the ground height, for other tools or to start a new project from. Only the height is saved: paint, caves and structures are not."
+    : update
     ? "Pick a world folder you exported before, where it is now (your server's <code>worlds</code> folder or a copy). Only the chunks you changed since then are rewritten, so what players built everywhere else stays. The world keeps its own name, game mode and what lies past the map. Close the world in the game or stop the server first."
     : format === "folder"
       ? "A world folder goes in your server's <code>worlds</code> folder."
@@ -586,10 +693,31 @@ function showExportHint() {
           : "The same world as a .mcworld, in a .zip that browsers and file sharing keep as is. Rename it to .mcworld to open it in Minecraft."
         : "A .mcworld file opens in Minecraft.";
   const button = exportForm.querySelector<HTMLButtonElement>("button.primary");
-  if (button) button.textContent = update ? "Update…" : "Export…";
+  if (button) button.textContent = update ? "Update…" : heightmap ? "Save…" : "Export…";
 }
 formatField().addEventListener("change", showExportHint);
 zipFolderField().addEventListener("change", showExportHint);
+
+async function saveHeightmap(safeName: string) {
+  let path = await save({
+    title: "Save the heightmap",
+    defaultPath: `${safeName}.png`,
+    filters: [{ name: "PNG picture", extensions: ["png"] }],
+  });
+  if (!path) return;
+  if (!path.toLowerCase().endsWith(".png")) path += ".png";
+  exportDialog.close();
+  const target = path;
+  const range = await withBusy("Saving the heightmap…", () => api.exportHeightmap(target));
+  if (!range) return;
+  const [lo, hi] = range;
+  await message(
+    `Black is y ${lo} and white is y ${hi}.\n\n` +
+      `To start a project from it, use New, From a heightmap, with ${lo} as the lowest y, ` +
+      `${hi} as the highest y and Keep the image's full range ticked.`,
+    { title: "Heightmap saved", kind: "info" },
+  );
+}
 
 function exportWorld() {
   if (!info || busy) return;
@@ -631,6 +759,10 @@ exportForm.addEventListener("submit", async (e) => {
     return;
   }
   const safeName = settings.name.replace(/[\\/:*?"<>|]/g, "_");
+  if (format === "heightmap") {
+    await saveHeightmap(safeName);
+    return;
+  }
   const ext = zip ? "zip" : "mcworld";
   let path = await save({
     title: folder ? "Name the world folder" : "Save the world",

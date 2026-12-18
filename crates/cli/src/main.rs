@@ -9,10 +9,14 @@
 //!       Turns a heightmap into a world, with water up to the sea level.
 //!   bpaint island FILE.png [--size N] [--seed N]
 //!       Draws a test island heightmap.
+//!   bpaint landscape FILE.png [--kind K] [landscape options]
+//!       Makes up a landscape and saves it as a 16-bit heightmap.
 //!   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
+//!   bpaint project new FILE.bpaint --generate K [landscape options]
 //!   bpaint project info FILE.bpaint
 //!   bpaint project export FILE.bpaint [OUTPUT]
 //!   bpaint project update FILE.bpaint WORLD_FOLDER
+//!   bpaint project heightmap FILE.bpaint OUT.png
 //!       Makes, describes and exports painter projects (the app's own file). `update`
 //!       rewrites only the chunks that changed since the world was last exported.
 //!   bpaint check DIR
@@ -30,6 +34,7 @@ use std::process::ExitCode;
 
 use bedrock::{Beyond, Export, GameMode, Target, World, blocks};
 use project::Project;
+use terrain::landscape::{Kind as LandKind, Landscape};
 use terrain::{Heightmap, Settings};
 
 fn main() -> ExitCode {
@@ -40,6 +45,7 @@ fn main() -> ExitCode {
         Some("info") => info(&args[1..]),
         Some("import") => import(&args[1..]),
         Some("island") => island(&args[1..]),
+        Some("landscape") => landscape(&args[1..]),
         Some("project") => project_command(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
@@ -62,13 +68,19 @@ const USAGE: &str = "usage:
       [--min-y Y] [--max-y Y] [--keep-range] [--sea-level Y] [--snow-line Y]
       [--scale F | --size WxH] [--blur R] [--beyond B]
   bpaint island FILE.png [--size N] [--seed N]
+  bpaint landscape FILE.png [--kind K] [LAND]
   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
+  bpaint project new FILE.bpaint --generate K [LAND] [--name NAME] [--survival]
+      [--snow-line Y] [--beyond B]
   bpaint project info FILE.bpaint
   bpaint project export FILE.bpaint [OUTPUT] [--beyond B]
   bpaint project update FILE.bpaint WORLD_FOLDER
+  bpaint project heightmap FILE.bpaint OUT.png
   bpaint check DIR
 OUTPUT: --out DIR | --mcworld FILE | --zip FILE [--zip-folder NAME]
-B (past the map edge): void | ocean | plain | normal";
+B (past the map edge): void | ocean | plain | normal
+K (kind of land): island | islands | continent | mountains | hills
+LAND: [--seed N] [--size WxL] [--min-y Y] [--max-y Y] [--sea-level Y] [--roughness 0-1]";
 
 /// Reads `--beyond`, if given.
 fn beyond(args: &[String]) -> Result<Option<Beyond>, String> {
@@ -300,6 +312,7 @@ fn project_command(args: &[String]) -> Result<(), String> {
         Some("info") => project_info(&args[1..]),
         Some("export") => project_export(&args[1..]),
         Some("update") => project_update(&args[1..]),
+        Some("heightmap") => project_heightmap(&args[1..]),
         _ => Err(format!("unknown project command\n{USAGE}")),
     }
 }
@@ -312,7 +325,35 @@ fn project_new(args: &[String]) -> Result<(), String> {
             file.display()
         ));
     }
-    let from = flag(args, "--from").ok_or("give a heightmap with --from FILE.png")?;
+    if let Some(kind) = flag(args, "--generate") {
+        let land = landscape_options(args, kind)?;
+        let settings = project::Settings {
+            name: flag(args, "--name").unwrap_or("Generated").to_string(),
+            sea_level: land.sea_level,
+            snow_line: Some(number(args, "--snow-line", land.snow_line())?),
+            game_mode: if args.iter().any(|a| a == "--survival") {
+                project::Mode::Survival
+            } else {
+                project::Mode::Creative
+            },
+            beyond: beyond(args)?.unwrap_or_default(),
+            ..project::Settings::default()
+        };
+        let start = std::time::Instant::now();
+        let mut project = Project::generated(settings, &land).map_err(|e| e.to_string())?;
+        project.save(&file).map_err(|e| e.to_string())?;
+        println!(
+            "Wrote project {} ({} x {} blocks of {}) in {:.1}s",
+            file.display(),
+            land.width,
+            land.length,
+            land.kind.name(),
+            start.elapsed().as_secs_f32()
+        );
+        return Ok(());
+    }
+    let from = flag(args, "--from")
+        .ok_or("give a heightmap with --from FILE.png, or a kind of land with --generate")?;
     let mut import_args = vec![from.to_string()];
     import_args.extend(args.iter().cloned());
     let (map, settings) = prepare_import(&import_args)?;
@@ -432,6 +473,84 @@ fn island(args: &[String]) -> Result<(), String> {
         .save_png16(&path)
         .map_err(|e| e.to_string())?;
     println!("Wrote {} ({size} x {size}, 16-bit)", path.display());
+    Ok(())
+}
+
+/// Reads the landscape options (see USAGE) for a landscape of kind `kind`.
+fn landscape_options(args: &[String], kind: &str) -> Result<Landscape, String> {
+    let kind = LandKind::from_name(kind).ok_or_else(|| {
+        format!("the kind of land is island, islands, continent, mountains or hills, not {kind}")
+    })?;
+    let d = Landscape::default();
+    let (width, length) = match flag(args, "--size") {
+        Some(size) => size
+            .split_once('x')
+            .and_then(|(w, l)| Some((w.parse().ok()?, l.parse().ok()?)))
+            .ok_or_else(|| format!("--size needs WIDTHxLENGTH, like 2048x1024, got {size}"))?,
+        None => (d.width, d.length),
+    };
+    let land = Landscape {
+        kind,
+        seed: number(args, "--seed", d.seed)?,
+        width,
+        length,
+        min_y: number(args, "--min-y", d.min_y)?,
+        max_y: number(args, "--max-y", d.max_y)?,
+        sea_level: number(args, "--sea-level", d.sea_level)?,
+        roughness: number(args, "--roughness", d.roughness)?,
+    };
+    land.check()?;
+    Ok(land)
+}
+
+fn landscape(args: &[String]) -> Result<(), String> {
+    let path = PathBuf::from(positional(args).ok_or("give a file name for the image")?);
+    if path.exists() {
+        return Err(format!(
+            "{} already exists; pick a new name",
+            path.display()
+        ));
+    }
+    let land = landscape_options(args, flag(args, "--kind").unwrap_or("island"))?;
+    let span = (land.max_y - land.min_y) as f32;
+    let values = land
+        .heights()
+        .into_iter()
+        .map(|y| (y - land.min_y as f32) / span * 65535.0)
+        .collect();
+    Heightmap::from_values(land.width, land.length, 65535.0, values)
+        .save_png16(&path)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "Wrote {} ({} x {}, 16-bit). Black is y {}, white y {}, the sea is at y {}: import it with \
+         --min-y {} --max-y {} --keep-range --sea-level {}.",
+        path.display(),
+        land.width,
+        land.length,
+        land.min_y,
+        land.max_y,
+        land.sea_level,
+        land.min_y,
+        land.max_y,
+        land.sea_level
+    );
+    Ok(())
+}
+
+fn project_heightmap(args: &[String]) -> Result<(), String> {
+    let (_, mut project) = open_project(args)?;
+    let out = args
+        .iter()
+        .filter(|a| !a.starts_with("--"))
+        .nth(1)
+        .ok_or("give the picture's file name after the project")?;
+    let (lo, hi) = project
+        .save_heightmap(&PathBuf::from(out))
+        .map_err(|e| e.to_string())?;
+    println!(
+        "Wrote {out}. Black is y {lo} and white y {hi}: import it with --min-y {lo} --max-y {hi} \
+         --keep-range to get the same ground back."
+    );
     Ok(())
 }
 

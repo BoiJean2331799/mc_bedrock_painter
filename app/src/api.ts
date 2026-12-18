@@ -24,8 +24,8 @@ export interface Caves {
   lowest: number;
   cover: number;
   lava_below: number;
-  /** Hollow blocks above the lava and at or below this y hold water. */
-  water_below: number;
+  /** How many 64 x 64 squares get an underground lake, 0 to 100 (%). */
+  lakes: number;
   /** Caves, caverns, chasms and overhangs under the whole map, 0 to 255 (overhangs unused). */
   everywhere: [number, number, number, number];
 }

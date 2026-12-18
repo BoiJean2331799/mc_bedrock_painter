@@ -875,7 +875,7 @@ function openCaveSettings() {
   cavesField("lowest").value = String(c.lowest);
   cavesField("cover").value = String(c.cover);
   cavesField("lava").value = String(c.lava_below);
-  cavesField("water").value = String(c.water_below);
+  cavesField("lakes").value = String(c.lakes);
   cavesField("seed").value = String(c.seed);
   for (const i of [0, 1, 2]) {
     const pct = String(Math.round((c.everywhere[i] / 255) * 100));
@@ -897,10 +897,10 @@ cavesForm.addEventListener("submit", async (e) => {
     lowest: num(cavesForm, "lowest"),
     cover: num(cavesForm, "cover"),
     lava_below: num(cavesForm, "lava"),
-    water_below: num(cavesForm, "water"),
+    lakes: Math.round(Math.min(100, Math.max(0, num(cavesForm, "lakes")))),
     everywhere: [ev(0), ev(1), ev(2), info.settings.caves.everywhere[3]],
   };
-  if (![caves.seed, caves.lowest, caves.cover, caves.lava_below, caves.water_below].every(Number.isFinite)) {
+  if (![caves.seed, caves.lowest, caves.cover, caves.lava_below, caves.lakes].every(Number.isFinite)) {
     $("caves-error").textContent = "Fill in every number.";
     return;
   }

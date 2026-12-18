@@ -53,13 +53,14 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      and the dots on the map are the exact objects the world gets.
    - **Density**, for Trees, Scatter and Caves, is the most a stroke builds up to: 30% gives a
      sparse wood, 100% a thick forest. Painting over a thicker area thins it to the density.
-   - **Caves** (or C) paints caves under the ground: **Caves** are winding tunnels,
-     **Caverns** big open rooms, **Chasms** deep cracks that open at the surface, and
+   - **Caves** (or C) paints caves under the ground: **Caves** are wide winding tunnels
+     that climb and dip, **Caverns** big open rooms with the odd pillar, **Chasms** deep cracks that open at the surface, and
      **Overhangs** hollow out the ground under a thin roof, for cliffs and ledges. Each stroke
      adds more, and the map shows striped areas where caves go. **Cave settings…** sets the
      deepest y, how many blocks of ground stay over them (0 lets them break through), where
-     lava fills the bottom, where water fills them above the lava (kept lower than the ground
-     around it, so it can't run out of a hillside), a pattern number (another number gives other caves in the same
+     lava fills the bottom, how often a cave ends in an underground lake (lava lakes deep
+     down, mostly water higher up, each in a stone basin so it doesn't run into the caves
+     around it), a pattern number (another number gives other caves in the same
      places), and how many caves, caverns and chasms go under the whole map. Nothing opens up
      next to the sea, so it can't drain in.
    - Pick from the list under the tools. Tick **Erase** (or press X) to remove what you picked.

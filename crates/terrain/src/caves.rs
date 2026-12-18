@@ -13,10 +13,17 @@
 //!   air; painted inland it makes a hidden room.
 //!
 //! Caves and caverns stay `cover` blocks under the surface (0 lets them break through),
-//! never reach the bedrock floor, and turn to lava at or below `lava_below`. Above the lava
-//! and at or below `water_below` they hold water, but only lower than every neighbouring
-//! column's top, so it can't run out of a hillside. Nothing opens to the sky where the
-//! column or a neighbour is under the sea, so the sea can't drain in.
+//! never reach the bedrock floor, and turn to lava at or below `lava_below`, like the
+//! game's deepest caves. Tunnels are wide and wind up and down; caverns are big rooms
+//! with the odd stone pillar.
+//!
+//! Now and then a cave ends in an underground lake, as in the game: the map is split into
+//! squares of [`LAKE_CELL`] blocks, and `lakes` says how many of them get one. A lake sits
+//! at the bottom of a cave found near the middle of its square, in a basin with a stone
+//! rim, so it can't run out into the caves around it. Deep lakes are mostly lava, higher
+//! ones mostly water. Water stays lower than every neighbouring column's top, so it can't
+//! run out of a hillside, and nothing opens to the sky where the column or a neighbour is
+//! under the sea, so the sea can't drain in.
 
 use bedrock::world::MIN_Y;
 
@@ -69,9 +76,8 @@ pub struct CaveSettings {
     /// Hollow blocks at or below this y are lava, like deep caves in the game.
     /// At or below the bedrock floor, there is none.
     pub lava_below: i32,
-    /// Hollow blocks above the lava and at or below this y are water, like the game's
-    /// underground lakes. At or below the bedrock floor, there is none.
-    pub water_below: i32,
+    /// How many of the map's [`LAKE_CELL`] squares get an underground lake, 0 to 100 (%).
+    pub lakes: u8,
     /// How much of each kind the whole map gets where nothing is painted, 0 to 255, in
     /// [`Cave::ALL`] order. Overhangs are always painted, so their value is not used.
     pub everywhere: [u8; 4],
@@ -84,7 +90,7 @@ impl Default for CaveSettings {
             lowest: -58,
             cover: 8,
             lava_below: -55,
-            water_below: MIN_Y,
+            lakes: 35,
             everywhere: [0; 4],
         }
     }
@@ -107,6 +113,27 @@ pub const CHASM_DEPTH: i32 = 48;
 
 /// How much of each kind a column has, 0 to 255, in [`Cave::ALL`] order.
 pub type Amounts = [u8; 4];
+
+/// The size of the squares the map is split into for underground lakes, in blocks.
+pub const LAKE_CELL: i32 = 64;
+/// Lakes sit no higher than this y.
+const LAKE_TOP: i32 = 40;
+
+/// One underground lake: its surface, how far it reaches, and what it holds.
+#[derive(Clone, Copy, Debug)]
+struct Lake {
+    level: i32,
+    x: f32,
+    z: f32,
+    radius: f32,
+    lava: bool,
+}
+
+/// How a column meets a lake: inside it (`d` below 1, 0 at the middle), on its rim, or not.
+struct Shore {
+    lake: Lake,
+    d: f32,
+}
 
 impl CaveSettings {
     /// What is painted at a column, raised to the whole-map amounts.
@@ -136,17 +163,10 @@ impl CaveSettings {
         if amounts == [0; 4] {
             return;
         }
-        let floor = self.lowest.max(MIN_Y + 2);
-        let fill = |y: i32| {
-            if y <= self.lava_below && self.lava_below > MIN_Y + 1 {
-                Fill::Lava
-            } else if y <= self.water_below && y < lowest_around.min(top) {
-                Fill::Water
-            } else {
-                Fill::Air
-            }
-        };
         let s = self.seed;
+        let floor = self.lowest.max(MIN_Y + 2);
+        let lava = |y: i32| y <= self.lava_below && self.lava_below > MIN_Y + 1;
+        let fill = |y: i32| if lava(y) { Fill::Lava } else { Fill::Air };
         // Caves and caverns, from the floor up to under the cover (or the top).
         let cover = if wet {
             self.cover.max(1)
@@ -155,21 +175,46 @@ impl CaveSettings {
         };
         let roof = top - cover;
         let [tunnels, caverns, chasms, overhangs] = amounts.map(|a| f32::from(a) / 255.0);
+        let shore = self.shore(x, z, floor, tunnels, caverns);
+        // Lakes hold their water in a basin: no other hollow cuts through it.
+        let basin = shore.as_ref().map(|sh| {
+            let l = sh.lake;
+            let rim = sh.d >= 1.0;
+            let depth = if rim {
+                0
+            } else {
+                2 + (5.0 * (1.0 - sh.d * sh.d)).round() as i32
+            };
+            let head = if rim {
+                0
+            } else {
+                2 + (4.0 * (1.0 - sh.d * sh.d)).round() as i32
+            };
+            // Solid from under the lake's bed (or the rim's foot) up to its surface.
+            (l.level - depth, l.level, head, rim, l.lava)
+        });
+        let in_basin =
+            |y: i32| basin.is_some_and(|(bed, level, _, _, _)| (bed - 3..=level).contains(&y));
         if tunnels > 0.0 || caverns > 0.0 {
-            let r = 0.05 + 0.08 * tunnels;
             for y in floor..=roof {
-                let (fx, fy, fz) = (x as f32, y as f32, z as f32);
-                let tunnel = tunnels > 0.0
-                    && noise3(fx / 30.0, fy / 13.0, fz / 30.0, s).abs() < r
-                    && noise3(fx / 30.0, fy / 13.0, fz / 30.0, s.wrapping_add(1)).abs() < r;
-                let cavern = caverns > 0.0 && {
-                    let c = 0.65 * noise3(fx / 44.0, fy / 20.0, fz / 44.0, s.wrapping_add(2))
-                        + 0.35 * noise3(fx / 15.0, fy / 9.0, fz / 15.0, s.wrapping_add(3));
-                    c > 0.62 - 0.32 * caverns
-                };
-                if tunnel || cavern {
+                if !in_basin(y) && self.hollow(x, y, z, tunnels, caverns) {
                     carve(y, fill(y));
                 }
+            }
+        }
+        if let Some((bed, level, head, false, hot)) = basin {
+            let edge = lowest_around.min(top).saturating_sub(1);
+            for y in bed..=(level + head).min(roof) {
+                let liquid = if y > level {
+                    Fill::Air
+                } else if hot || lava(y) {
+                    Fill::Lava
+                } else if y < edge {
+                    Fill::Water
+                } else {
+                    continue;
+                };
+                carve(y, liquid);
             }
         }
         // Chasms: a crack along the noise field's zero line, from the top down.
@@ -186,7 +231,7 @@ impl CaveSettings {
                         break;
                     }
                     // Narrower further down, so the walls lean in.
-                    if ridge < width * (1.0 - d as f32 / depth) {
+                    if ridge < width * (1.0 - d as f32 / depth) && !in_basin(y) {
                         carve(y, fill(y));
                     }
                 }
@@ -203,10 +248,102 @@ impl CaveSettings {
                 let ceiling = top - OVERHANG_ROOF + wobble(6);
                 let bottom = (ceiling - depth + 1 + wobble(7)).max(floor);
                 for y in bottom..=ceiling {
-                    carve(y, Fill::Air);
+                    if !in_basin(y) {
+                        carve(y, Fill::Air);
+                    }
                 }
             }
         }
+    }
+
+    /// Whether the block is in a tunnel or a cavern, for the given amounts of each.
+    fn hollow(&self, x: i32, y: i32, z: i32, tunnels: f32, caverns: f32) -> bool {
+        let s = self.seed;
+        let (fx, fy, fz) = (x as f32, y as f32, z as f32);
+        // Tunnels: where two slow noise fields are both near zero. They wind for hundreds
+        // of blocks, wider in some stretches than others, and climb and dip as they go.
+        let tunnel = tunnels > 0.0 && {
+            let wide = 0.75 + 0.6 * gradient3(fx / 110.0, fy / 50.0, fz / 110.0, s.wrapping_add(8));
+            let r = (0.06 + 0.07 * tunnels) * wide;
+            // The second field is turned, so the two never line up.
+            let (tx, tz) = (fx * 0.8 - fz * 0.6, fx * 0.6 + fz * 0.8);
+            gradient3(fx / 72.0, fy / 52.0, fz / 72.0, s).abs() < r
+                && gradient3(tx / 72.0, fy / 52.0, tz / 72.0, s.wrapping_add(1)).abs() < r
+        };
+        // Caverns: big rooms where a slow noise field is high, with rough walls and the
+        // odd pillar from floor to ceiling.
+        let cavern = caverns > 0.0 && {
+            let c = 0.75 * gradient3(fx / 90.0, fy / 34.0, fz / 90.0, s.wrapping_add(2))
+                + 0.25 * gradient3(fx / 20.0, fy / 12.0, fz / 20.0, s.wrapping_add(3));
+            let pillar = gradient3(fx / 11.0, fy / 60.0, fz / 11.0, s.wrapping_add(9)) > 0.55;
+            c > 0.38 - 0.22 * caverns && !pillar
+        };
+        tunnel || cavern
+    }
+
+    /// The lake of square `cx`, `cz`, if it has one: a random place near the square's
+    /// middle, whose surface is a few blocks over the bottom of a cave there. It is the
+    /// same for every column of the square, whatever is painted, so its water is level.
+    fn lake(&self, cx: i32, cz: i32, floor: i32) -> Option<Lake> {
+        type Key = (u32, u8, i32, i32, i32);
+        thread_local! {
+            static LAKES: std::cell::RefCell<std::collections::HashMap<Key, Option<Lake>>> =
+                Default::default();
+        }
+        let key = (self.seed, self.lakes, floor, cx, cz);
+        if let Some(found) = LAKES.with(|l| l.borrow().get(&key).copied()) {
+            return found;
+        }
+        let lake = self.find_lake(cx, cz, floor);
+        LAKES.with(|l| {
+            let mut l = l.borrow_mut();
+            if l.len() > 4096 {
+                l.clear();
+            }
+            l.insert(key, lake);
+        });
+        lake
+    }
+
+    fn find_lake(&self, cx: i32, cz: i32, floor: i32) -> Option<Lake> {
+        let r = |salt: u32| lake_hash(cx, cz, self.seed.wrapping_add(salt));
+        if self.lakes == 0 || r(0) * 100.0 >= f32::from(self.lakes.min(100)) {
+            return None;
+        }
+        let radius = 8.0 + 16.0 * r(1);
+        let room = LAKE_CELL as f32 / 2.0 - radius - 4.0;
+        let x = (cx * LAKE_CELL) as f32 + LAKE_CELL as f32 / 2.0 + room * (r(2) * 2.0 - 1.0);
+        let z = (cz * LAKE_CELL) as f32 + LAKE_CELL as f32 / 2.0 + room * (r(3) * 2.0 - 1.0);
+        // Look for a cave in the middle, starting at a random height so lakes come at
+        // all depths.
+        let (mx, mz) = (x as i32, z as i32);
+        let start = floor + 6 + ((LAKE_TOP - floor - 6) as f32 * r(4) * r(4)) as i32;
+        let bottom = (start..=LAKE_TOP)
+            .chain(floor + 6..start)
+            .find(|&y| self.hollow(mx, y, mz, 1.0, 1.0))?;
+        let level = bottom + 2 + (3.0 * r(5)) as i32;
+        let lava = if level < 0 { r(6) < 0.7 } else { r(6) < 0.1 };
+        Some(Lake {
+            level,
+            x,
+            z,
+            radius,
+            lava,
+        })
+    }
+
+    /// How the column at `x`, `z` meets the lake of its square, if at all.
+    fn shore(&self, x: i32, z: i32, floor: i32, tunnels: f32, caverns: f32) -> Option<Shore> {
+        if self.lakes == 0 || (tunnels <= 0.0 && caverns <= 0.0) {
+            return None;
+        }
+        let lake = self.lake(x.div_euclid(LAKE_CELL), z.div_euclid(LAKE_CELL), floor)?;
+        let (dx, dz) = (x as f32 + 0.5 - lake.x, z as f32 + 0.5 - lake.z);
+        // A wobbly shore, so lakes aren't round.
+        let wobble = 1.0 + 0.25 * noise3(x as f32 / 9.0, 0.5, z as f32 / 9.0, self.seed ^ 0x1a6e);
+        let d = (dx * dx + dz * dz).sqrt() / (lake.radius * wobble);
+        // Two blocks of rim around it.
+        (d < 1.0 + 2.0 / lake.radius).then_some(Shore { lake, d })
     }
 
     /// Whether the column's top block is carved away, so nothing should grow on it.
@@ -231,6 +368,47 @@ pub fn noise3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
     let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), sx);
     let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), sx);
     lerp(lerp(x00, x10, sy), lerp(x01, x11, sy), sz)
+}
+
+/// Gradient noise in 3D: smooth, about -1 to 1, with no lattice showing through, so caves
+/// wind freely instead of following a grid.
+pub fn gradient3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
+    let (x0, y0, z0) = (x.floor(), y.floor(), z.floor());
+    let (tx, ty, tz) = (x - x0, y - y0, z - z0);
+    let (ix, iy, iz) = (x0 as i32, y0 as i32, z0 as i32);
+    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (u, v, w) = (fade(tx), fade(ty), fade(tz));
+    // The 12 directions to the middles of a cube's edges.
+    const DIRS: [[f32; 3]; 12] = [
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [-1.0, -1.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [-1.0, 0.0, 1.0],
+        [1.0, 0.0, -1.0],
+        [-1.0, 0.0, -1.0],
+        [0.0, 1.0, 1.0],
+        [0.0, -1.0, 1.0],
+        [0.0, 1.0, -1.0],
+        [0.0, -1.0, -1.0],
+    ];
+    let corner = |dx: i32, dy: i32, dz: i32| {
+        let h = ((lattice(ix + dx, iy + dy, iz + dz, seed) + 1.0) * 6.0) as usize;
+        let g = DIRS[h.min(11)];
+        g[0] * (tx - dx as f32) + g[1] * (ty - dy as f32) + g[2] * (tz - dz as f32)
+    };
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), u);
+    let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), u);
+    let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), u);
+    let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), u);
+    lerp(lerp(x00, x10, v), lerp(x01, x11, v), w)
+}
+
+/// A number from 0 to 1 for one lake square.
+fn lake_hash(x: i32, z: i32, seed: u32) -> f32 {
+    (lattice(x, 7, z, seed ^ 0x6c61_6b65) + 1.0) / 2.0
 }
 
 /// A number from -1 to 1 for one point of the noise lattice.
@@ -293,7 +471,7 @@ mod tests {
         eprintln!("tunnels {little} {lots} of {column}");
         assert!(little > 0 && lots > little * 2, "{little} {lots}");
         assert!(
-            lots < column / 5,
+            lots < column / 3,
             "tunnels stay tunnels: {lots} of {column}"
         );
         let (rooms, _) = hollow(&s, [0, 255, 0, 0], 70);
@@ -361,58 +539,89 @@ mod tests {
     }
 
     #[test]
-    fn water_fills_low_caves_above_the_lava_and_under_the_neighbours() {
+    fn some_caves_end_in_lakes_of_water_or_lava() {
         let s = CaveSettings {
-            lowest: -40,
-            cover: 4,
-            lava_below: -30,
-            water_below: 10,
+            lakes: 100,
+            lava_below: MIN_Y,
             ..CaveSettings::default()
         };
-        let (mut air, mut lava, mut water) = (0, 0, 0);
-        for x in 0..64 {
-            for z in 0..64 {
-                s.carve_column(x, z, 60, 60, [255, 255, 0, 0], false, |y, f| match f {
-                    Fill::Air => {
-                        assert!(y > 10 || y <= -30);
-                        air += 1
-                    }
-                    Fill::Lava => {
-                        assert!(y <= -30);
-                        lava += 1
-                    }
+        let (mut water, mut lava, mut highest) = (0, 0, i32::MIN);
+        for x in 0..256 {
+            for z in 0..256 {
+                s.carve_column(x, z, 90, 90, [255, 128, 0, 0], false, |y, f| match f {
                     Fill::Water => {
-                        assert!(y > -30 && y <= 10);
-                        water += 1
+                        water += 1;
+                        highest = highest.max(y);
                     }
+                    Fill::Lava => lava += 1,
+                    Fill::Air => {}
                 });
             }
         }
-        assert!(air > 0 && lava > 0 && water > 0, "{air} {lava} {water}");
-        // Next to a column whose top is at y 0, water stays under y 0.
-        for x in 0..64 {
-            for z in 0..64 {
-                s.carve_column(x, z, 60, 0, [255, 255, 0, 0], false, |y, f| {
+        eprintln!("lakes: water {water} lava {lava}, highest {highest}");
+        assert!(water > 500 && lava > 500, "{water} {lava}");
+        assert!(highest <= LAKE_TOP + 5, "{highest}");
+        // Water stays under every neighbour's top, and none comes when lakes are off.
+        for x in 0..128 {
+            for z in 0..128 {
+                s.carve_column(x, z, 90, -20, [255, 128, 0, 0], false, |y, f| {
                     if f == Fill::Water {
-                        assert!(y < 0);
+                        assert!(y < -20);
                     }
+                });
+                let dry = CaveSettings {
+                    lakes: 0,
+                    ..s.clone()
+                };
+                dry.carve_column(x, z, 90, 90, [255, 255, 255, 0], false, |_, f| {
+                    assert_eq!(f, Fill::Air)
                 });
             }
         }
-        // By default there is none.
-        let (_, _) = hollow(&CaveSettings::default(), [255, 255, 0, 0], 70);
-        for x in 0..32 {
-            for z in 0..32 {
-                CaveSettings::default().carve_column(
-                    x,
-                    z,
-                    70,
-                    70,
-                    [255, 255, 255, 0],
-                    false,
-                    |_, f| assert_ne!(f, Fill::Water),
-                );
+    }
+
+    #[test]
+    fn a_lake_keeps_its_water_in_a_basin() {
+        // Every water block has water, stone or lake-edge air at its sides and below:
+        // never a cave it could run into.
+        let s = CaveSettings {
+            lakes: 100,
+            lava_below: MIN_Y,
+            ..CaveSettings::default()
+        };
+        let n = 192;
+        let (y0, h) = (MIN_Y, 160usize);
+        let mut grid = vec![Fill::Air; 0];
+        let mut solid = vec![true; (n * n) as usize * h];
+        grid.resize((n * n) as usize * h, Fill::Air);
+        let at = |x: i32, y: i32, z: i32| ((x * n + z) as usize) * h + (y - y0) as usize;
+        for x in 0..n {
+            for z in 0..n {
+                s.carve_column(x, z, 90, 90, [255, 128, 0, 0], false, |y, f| {
+                    solid[at(x, y, z)] = false;
+                    grid[at(x, y, z)] = f;
+                });
             }
         }
+        let mut checked = 0;
+        for x in 1..n - 1 {
+            for z in 1..n - 1 {
+                for y in y0 + 1..y0 + h as i32 - 1 {
+                    let i = at(x, y, z);
+                    if solid[i] || grid[i] == Fill::Air {
+                        continue;
+                    }
+                    checked += 1;
+                    for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+                        let j = at(x + dx, y + dy, z + dz);
+                        assert!(
+                            solid[j] || grid[j] != Fill::Air,
+                            "liquid at {x} {y} {z} runs out to {dx} {dy} {dz}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(checked > 100, "{checked}");
     }
 }

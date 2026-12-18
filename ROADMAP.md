@@ -103,7 +103,10 @@ Ideas suggested while building, worked on after the phases above.
   hand. (Suggested Dec 17, 2026) **Done with task 35:** Caves, Caverns, Chasms and Overhangs
   layers, cave settings, lava, under-the-whole-map amounts. **Done Dec 18, 2026:** water in caves
   (Cave settings: water at or below a height, above the lava and lower than the ground around
-  it) and caves cut out of the 3D view's blocks, with their water and lava.
+  it) and caves cut out of the 3D view's blocks, with their water and lava. Reworked the same
+  day after trying them: wider tunnels that climb and dip, bigger caverns with pillars, and
+  underground lakes like the game's (some caves end in a lake in a stone basin, lava deep down,
+  mostly water higher up) in place of water filling everything under a height.
 - **Done Dec 18, 2026.** Density control and scattered objects: a Density setting for the Trees tool (and any layer
   painted the same way), so a stroke paints up to the amount you pick (sparse woods, thick
   forest) instead of always building up to full, and a higher top end for jungles. Plus a

@@ -67,6 +67,13 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      the outline on the map shows its shape. **Add PNG…** makes a brush from any picture:
      white paints fully, black not at all. The app keeps its own copy, and **Remove** deletes
      that copy.
+   - **Make…** opens the brush maker, to draw a brush of your own. Paint white and black on a
+     square picture with a pen you set (size, softness, strength; the right mouse button paints
+     black). Start from a circle, star, ridge, ring, crater, noise (bump size, roughness,
+     pattern number) or the land in the middle of the map, which you zoom to take more or less
+     of. **Invert**, **Blur** and **Fade edge** change the whole picture, and Ctrl+Z steps
+     back. **Add to brushes** puts it in the list for next time too; **Save as PNG…** keeps a
+     file to share.
 3. **Erode…** (or R) erodes a whole area at once: what's on screen, or the whole map. Rain
    carves valleys and leaves the soil it carries lower down; **Carving** sets how deep it cuts.
    **Crumble steep slopes** lets ground steeper than the angle you pick slide down. The map

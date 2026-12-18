@@ -792,40 +792,75 @@ async fn add_brush(state: State<'_, Shared>, path: String) -> Result<String, Str
     let shared = state.inner().clone();
     background(move || {
         let path = PathBuf::from(path);
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         let mask = Mask::load_png(&path).map_err(|e| e.to_string())?;
-        let dir = lock(&shared).brush_dir.clone();
-        let file = match dir {
-            Some(dir) => {
-                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                let stem = sanitize(&mask.name);
-                let mut target = dir.join(format!("{stem}.png"));
-                let mut n = 2;
-                while target.exists() {
-                    target = dir.join(format!("{stem} {n}.png"));
-                    n += 1;
-                }
-                std::fs::copy(&path, &target).map_err(|e| e.to_string())?;
-                Some(target)
-            }
-            None => None,
-        };
-        let id = format!(
-            "file:{}",
-            file.as_ref()
-                .and_then(|f| f.file_name())
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_else(|| mask.name.clone())
-        );
-        let mut session = lock(&shared);
-        session.pictures.retain(|p| p.id != id);
-        session.pictures.push(Picture {
-            id: id.clone(),
-            mask: Arc::new(mask),
-            file,
-        });
-        Ok(id)
+        keep_brush(&shared, mask, &bytes)
     })
     .await
+}
+
+/// Adds a brush drawn in the brush maker: `png` is the picture, `name` what to call it.
+/// Returns its id.
+#[tauri::command]
+async fn make_brush(
+    state: State<'_, Shared>,
+    name: String,
+    png: Vec<u8>,
+) -> Result<String, String> {
+    let shared = state.inner().clone();
+    background(move || {
+        let name = sanitize(&name);
+        let mask = Mask::read_png(&name, &png).map_err(|e| e.to_string())?;
+        keep_brush(&shared, mask, &png)
+    })
+    .await
+}
+
+/// Saves a brush drawn in the brush maker as a PNG file, to share or keep.
+#[tauri::command]
+async fn save_brush_png(path: String, png: Vec<u8>) -> Result<(), String> {
+    background(move || {
+        // Only pictures the app can read back as a brush.
+        Mask::read_png("brush", &png).map_err(|e| e.to_string())?;
+        std::fs::write(&path, &png).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Puts a brush in the list, with a copy of its picture (`bytes`) in the brush folder so it
+/// is there next time. Returns its id.
+fn keep_brush(shared: &Shared, mask: Mask, bytes: &[u8]) -> Result<String, String> {
+    let dir = lock(shared).brush_dir.clone();
+    let file = match dir {
+        Some(dir) => {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let stem = sanitize(&mask.name);
+            let mut target = dir.join(format!("{stem}.png"));
+            let mut n = 2;
+            while target.exists() {
+                target = dir.join(format!("{stem} {n}.png"));
+                n += 1;
+            }
+            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+            Some(target)
+        }
+        None => None,
+    };
+    let id = format!(
+        "file:{}",
+        file.as_ref()
+            .and_then(|f| f.file_name())
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_else(|| mask.name.clone())
+    );
+    let mut session = lock(shared);
+    session.pictures.retain(|p| p.id != id);
+    session.pictures.push(Picture {
+        id: id.clone(),
+        mask: Arc::new(mask),
+        file,
+    });
+    Ok(id)
 }
 
 /// Removes a brush added from a PNG, and its copy.
@@ -1386,6 +1421,8 @@ pub fn run() {
             brushes,
             set_brush,
             add_brush,
+            make_brush,
+            save_brush_png,
             remove_brush,
             end_stroke,
             erode_preview,

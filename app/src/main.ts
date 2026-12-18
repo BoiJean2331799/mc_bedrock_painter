@@ -27,6 +27,7 @@ import {
 } from "./api";
 import { MapView, clamp } from "./map";
 import { StructureLayer, footprintOf } from "./structures";
+import { openBrushMaker } from "./brushmaker";
 import type { View3D } from "./view3d";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -310,10 +311,17 @@ $("add-brush").addEventListener("click", async () => {
     await message(errorText(e), { title: "Couldn't add that brush", kind: "error" });
   }
 });
+$("make-brush").addEventListener("click", async () => {
+  const id = await openBrushMaker({ mapArea: () => (info ? map.visible() : null) });
+  if (!id) return;
+  brushId = id;
+  await loadBrushes();
+  await applyBrush();
+});
 $("remove-brush").addEventListener("click", async () => {
   const current = brushList.find((b) => b.id === brushId);
   if (!current?.removable) return;
-  const yes = await ask(`Remove the brush “${current.name}”? This deletes the app's copy of the picture, not your PNG file.`, {
+  const yes = await ask(`Remove the brush “${current.name}”? This deletes the app's copy of the picture. A PNG file you added it from stays where it is.`, {
     title: "Remove brush",
     kind: "warning",
   });

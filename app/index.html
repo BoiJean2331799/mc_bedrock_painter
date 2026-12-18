@@ -110,6 +110,7 @@
         <h2>Brush shape</h2>
         <div class="brushes" id="brushes" role="listbox" aria-label="Brush shape"></div>
         <div class="brush-actions">
+          <button id="make-brush" title="Draw a brush of your own: white paints fully, black not at all">Make…</button>
           <button id="add-brush" title="Use a greyscale PNG as a brush: white paints fully, black not at all">Add PNG…</button>
           <button id="remove-brush" hidden>Remove</button>
         </div>
@@ -294,6 +295,72 @@
         <menu>
           <button value="cancel" formnovalidate>Cancel</button>
           <button value="ok" class="primary">Save</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="maker-dialog">
+      <form method="dialog" id="maker-form">
+        <h2>Make a brush</h2>
+        <div class="maker">
+          <div class="maker-picture">
+            <canvas id="maker-canvas" title="Paint here. The right mouse button paints black."></canvas>
+            <p class="hint">White paints fully, black not at all, grey in between.
+              The right mouse button paints black. Ctrl+Z steps back.</p>
+          </div>
+          <div class="maker-side">
+            <h3>Start from</h3>
+            <div class="row">
+              <select id="maker-start" aria-label="Start from">
+                <option value="blank">Black</option>
+                <option value="circle" selected>Circle</option>
+                <option value="star">Star</option>
+                <option value="ridge">Ridge</option>
+                <option value="ring">Ring</option>
+                <option value="crater">Crater</option>
+                <option value="noise">Noise</option>
+                <option value="map">Land from the map</option>
+              </select>
+              <button type="button" id="maker-apply" title="Start over from this">Start over</button>
+            </div>
+            <div id="maker-noise" hidden>
+              <label class="slider"><span>Bump size</span>
+                <input id="maker-noise-size" type="range" min="8" max="128" value="40" /></label>
+              <label class="slider"><span>Roughness</span>
+                <input id="maker-noise-rough" type="range" min="0" max="100" value="50" /></label>
+              <div class="row">
+                <label class="field">Pattern number <input id="maker-seed" type="number" min="0" max="99999" value="1" /></label>
+                <button type="button" id="maker-reroll">Another</button>
+              </div>
+            </div>
+            <p class="hint" id="maker-map-hint" hidden>Takes the land in the middle of what the map shows. Zoom the map first to take more or less of it.</p>
+            <label class="check" id="maker-fade-wrap" hidden><input id="maker-fade-edges" type="checkbox" checked /> Fade out towards the edge</label>
+            <h3>Pen</h3>
+            <div class="row">
+              <label class="check"><input type="radio" name="ink" value="white" checked /> White</label>
+              <label class="check"><input type="radio" name="ink" value="black" /> Black</label>
+            </div>
+            <label class="slider"><span>Size</span>
+              <input id="maker-pen" type="range" min="2" max="80" value="20" /></label>
+            <label class="slider"><span>Softness</span>
+              <input id="maker-soft" type="range" min="0" max="100" value="70" /></label>
+            <label class="slider"><span>Strength</span>
+              <input id="maker-flow" type="range" min="5" max="100" value="40" /></label>
+            <h3>Whole picture</h3>
+            <div class="brush-actions">
+              <button type="button" id="maker-invert">Invert</button>
+              <button type="button" id="maker-blur">Blur</button>
+              <button type="button" id="maker-fade" title="Fade the picture out towards its edge">Fade edge</button>
+              <button type="button" id="maker-undo" disabled>Step back</button>
+            </div>
+            <label class="field">Name <input id="maker-name" maxlength="60" value="My brush" /></label>
+          </div>
+        </div>
+        <p class="hint" id="maker-status"></p>
+        <menu>
+          <button type="button" id="maker-save-png">Save as PNG…</button>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="ok" class="primary">Add to brushes</button>
         </menu>
       </form>
     </dialog>

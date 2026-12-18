@@ -84,7 +84,9 @@ Ideas suggested while building, worked on after the phases above.
   square canvas to paint white and black with a soft or hard pen, plus quick starts: a shape
   (circle, star, ridge, ring), noise with size and roughness, or a piece of the current map's
   terrain picked up as a brush. Live preview, then save to the brush picker (the app data
-  `brushes` folder) or as a PNG to share. (Suggested Dec 17, 2026)
+  `brushes` folder) or as a PNG to share. (Suggested Dec 17, 2026) **Done Dec 18, 2026:**
+  **Make…** under Brush shape: pen, quick starts (circle, star, ridge, ring, crater, noise,
+  land from the map), Invert, Blur, Fade edge, step back, Add to brushes and Save as PNG.
 - Natural caves, like WorldPainter's Caves, Caverns and Chasms layers: winding tunnels, big open
   caverns and deep cracks carved under the ground when the world is exported, made from 3D
   noise with a seed, so the same project always gives the same caves. Paint them as a layer

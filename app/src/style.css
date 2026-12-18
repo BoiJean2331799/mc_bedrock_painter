@@ -101,8 +101,8 @@ main.with-3d { grid-template-columns: 220px 1fr 1fr; }
 .brushes button:hover { border-color: var(--border); }
 .brushes button.active { border-color: var(--accent); }
 .brushes canvas { width: 100%; height: 100%; display: block; }
-.brush-actions { display: flex; gap: 6px; margin-bottom: 8px; }
-.brush-actions button { flex: 1; }
+.brush-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.brush-actions button { flex: 1 1 auto; white-space: nowrap; padding-inline: 6px; }
 .brush-actions button[hidden] { display: none; }
 .row-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; color: var(--muted); }
 .row-field[hidden] { display: none; }
@@ -151,6 +151,17 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 #erode-dialog { position: fixed; inset: 60px 16px auto auto; margin: 0; width: 300px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.3); }
 #erode-dialog .slider { margin-bottom: 8px; }
 dialog form { padding: 18px 20px; }
+#maker-dialog { width: min(680px, 96vw); }
+.maker { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.maker-picture { width: 320px; flex: none; }
+.maker-picture canvas {
+  width: 320px; height: 320px; display: block; border: 1px solid var(--border); border-radius: 6px;
+  cursor: crosshair; touch-action: none; image-rendering: auto;
+}
+.maker-side { width: 280px; flex: 1; min-width: 240px; }
+.maker-side h3 { margin: 4px 0 6px; font-size: 13px; }
+.maker-side .slider { margin-bottom: 6px; }
+.maker-side select { min-width: 0; flex: 1; }
 dialog h2 { margin: 0 0 12px; font-size: 17px; }
 dialog fieldset { border: 0; padding: 0; margin: 10px 0; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 16px 0 0; }

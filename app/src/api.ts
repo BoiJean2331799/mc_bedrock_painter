@@ -260,6 +260,11 @@ export const api = {
   /** Adds a PNG brush and returns its id. */
   addBrush: (path: string) => invoke<string>("add_brush", { path }),
   removeBrush: (id: string) => invoke<void>("remove_brush", { id }),
+  /** Adds a brush drawn in the brush maker; returns its id. */
+  makeBrush: (name: string, png: Uint8Array) =>
+    invoke<string>("make_brush", { name, png: Array.from(png) }),
+  saveBrushPng: (path: string, png: Uint8Array) =>
+    invoke<void>("save_brush_png", { path, png: Array.from(png) }),
   /** Painted ground types (1 byte each, 0 for none) at the points `heights` uses. */
   paintSamples: (x0: number, z0: number, nx: number, nz: number, step: number) =>
     invoke<ArrayBuffer>("paint_samples", { x0, z0, nx, nz, step }),

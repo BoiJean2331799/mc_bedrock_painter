@@ -292,6 +292,7 @@ export const api = {
   /** 4 bytes per column: top block (i16, -32768 when empty), kind of ground, 0. */
   surface: (x0: number, z0: number, w: number, h: number) => invoke<ArrayBuffer>("surface", { x0, z0, w, h }),
   importStructure: (path: string) => invoke<string>("import_structure", { path }),
+  openStructureEditor: () => invoke<void>("open_structure_editor"),
   structures: () => invoke<StructureInfo[]>("structures"),
   removeStructure: (name: string) => invoke<Info>("remove_structure", { name }),
   placements: () => invoke<PlacementView[]>("placements"),

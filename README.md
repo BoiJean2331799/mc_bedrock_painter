@@ -83,6 +83,10 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    out over 12 blocks, so there is no step where it stops.
 4. **Structures** (or 0) places your own builds. **Import…** reads a `.mcstructure` file
    (made with a structure block or a structure editor) and keeps a copy in the project.
+   **Editor…** opens the structure editor in a window of its own: build a structure block by
+   block, or open a Bedrock `.mcstructure` or a Java `.nbt`, and save it as either. It draws
+   blocks with your own copy of the vanilla resource pack (pick the pack's `.zip` or folder
+   under Files once; it is remembered). **Use on the map** adds what you built to this list.
    Pick one in the list, and a dashed outline follows the mouse; click to place it. Click a
    placed one to pick it, drag it to move it, **Left** and **Right** (or , and .) turn it,
    **Mirror** (or M) flips it, and Delete takes it off. **Ground** decides what happens under

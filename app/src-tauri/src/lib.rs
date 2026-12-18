@@ -1030,6 +1030,73 @@ struct PlaceResult {
     changed: Vec<[i32; 2]>,
 }
 
+/// Opens the structure editor in a window of its own, or brings it to the front.
+#[tauri::command]
+fn open_structure_editor(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("structures") {
+        let _ = w.unminimize();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "structures",
+        tauri::WebviewUrl::App("structure.html".into()),
+    )
+    .title("Structure editor")
+    .inner_size(1280.0, 820.0)
+    .min_inner_size(800.0, 500.0)
+    .build()
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Saves a file from the structure editor where the user picks in the save dialog.
+/// Returns the file's name, or nothing when the dialog was cancelled.
+#[tauri::command]
+async fn save_editor_file(
+    app: tauri::AppHandle,
+    name: String,
+    data: Vec<u8>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let ext = std::path::Path::new(&name)
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut dialog = app.dialog().file().set_file_name(&name);
+    if !ext.is_empty() {
+        dialog = dialog.add_filter(ext.to_uppercase(), &[ext.as_str()]);
+    }
+    let Some(path) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    let shown = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| name.clone());
+    background(move || std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display())))
+        .await?;
+    Ok(Some(shown))
+}
+
+/// Adds a structure from the structure editor to the project, and tells the main window.
+#[tauri::command]
+fn structure_from_editor(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+    name: String,
+    data: Vec<u8>,
+) -> Result<String, String> {
+    use tauri::Emitter;
+    let name = with_project(&state, |p| {
+        p.import_structure(&name, data).map_err(|e| e.to_string())
+    })?;
+    let _ = app.emit_to("main", "structure-added", name.clone());
+    Ok(name)
+}
+
 /// Adds a `.mcstructure` file to the project. Returns the name it is kept under.
 #[tauri::command]
 async fn import_structure(state: State<'_, Shared>, path: String) -> Result<String, String> {
@@ -1469,6 +1536,9 @@ pub fn run() {
             update_world,
             game_modes,
             import_structure,
+            open_structure_editor,
+            save_editor_file,
+            structure_from_editor,
             structures,
             remove_structure,
             placements,

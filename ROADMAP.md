@@ -73,7 +73,10 @@ Ideas suggested while building, worked on after the phases above.
   .mcstructure and Java .nbt) as a second window of the app. Same Vite, TypeScript and three.js
   stack, so it can come in nearly as is; saving moves to the app's save dialog, three.js goes to
   one version, and the pack folder picker needs a check on Mac. Placing a structure on the map
-  and exporting it into the world came in phase 8. (Suggested Dec 17, 2026)
+  and exporting it into the world came in phase 8. (Suggested Dec 17, 2026) **Done Dec 18,
+  2026:** Editor… in the Structures panel opens it in a second window (`app/structure`), with
+  the app's save dialog and a Use on the map button that adds the structure to the project.
+  Still to check on a Mac: the Choose pack folder button.
 - Brush shapes, like WorldPainter's: a brush picker for every tool. Round or square, a choice of
   edge fade (hard, smooth, spike), and custom brushes from a greyscale picture (mountain range,
   crater, rocks) that can be turned and resized, plus a few built-in ones. Today every tool uses

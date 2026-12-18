@@ -1112,7 +1112,7 @@ function showStructures() {
     : pickedName
       ? `Click the map to place ${pickedName}.`
       : info
-        ? "Import a .mcstructure file to start."
+        ? "Import a .mcstructure file, or make one with Editor…, to start."
         : "";
   updateGhost();
   map.redraw();
@@ -1271,6 +1271,20 @@ $("import-structure").addEventListener("click", async () => {
   update(await api.info());
   await reloadStructures();
   say(`Added ${name}. Click the map to place it.`);
+});
+
+$("open-structure-editor").addEventListener("click", () =>
+  api.openStructureEditor().catch((e) => say(`The structure editor did not open: ${e}`)),
+);
+
+// "Use on the map" in the structure editor window adds the structure to this project.
+listen<string>("structure-added", async (e) => {
+  pickedName = e.payload;
+  layer.selected = null;
+  setTool("structure");
+  update(await api.info());
+  await reloadStructures();
+  say(`Added ${e.payload} from the structure editor. Click the map to place it.`);
 });
 
 $("remove-structure").addEventListener("click", async () => {

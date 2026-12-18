@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Bedrock structure editor</title>
+<style>
+/* Design tokens, named by job (the UI/UX guide: one accent for actions and status, greys for content,
+   spacing from a 4 px scale, layered shadows, short motion, light and dark from the same tokens). */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f3ec,#0a151b);--surface:light-dark(#ffffff,#11222b);--surface-2:light-dark(#f8f8f3,#0e1d25);
+--sea:light-dark(#c6e4ee,#10303e);--ink:light-dark(#13242e,#e9f0f2);--mut:light-dark(#4b5c64,#a7bac2);
+--line:light-dark(#e1e2d8,#21404c);--line-strong:light-dark(#8d9aa0,#5d7884);
+--acc:light-dark(#b80f6b,#ff7cbd);--acc-soft:light-dark(#fbe6f1,#3a1d30);--on:light-dark(#ffffff,#0d1c24);
+--warn:light-dark(#8a4b00,#ffc46b);--warn-soft:light-dark(#fff4e0,#3a2a12);--ok:light-dark(#1d6b3a,#7fd6a0);--ok-soft:light-dark(#e8f6ec,#14321f);
+--danger:light-dark(#b3261e,#ff8a80);--danger-soft:light-dark(#fdecea,#3b1715);
+--glass:light-dark(rgb(255 255 255/.82),rgb(17 34 43/.82));
+--sh-1:0 1px 1px light-dark(rgb(19 36 46/.05),rgb(0 0 0/.3)),0 2px 6px light-dark(rgb(19 36 46/.06),rgb(0 0 0/.25));
+--sh-2:0 1px 2px light-dark(rgb(19 36 46/.06),rgb(0 0 0/.3)),0 6px 14px light-dark(rgb(19 36 46/.08),rgb(0 0 0/.3)),0 18px 36px light-dark(rgb(19 36 46/.1),rgb(0 0 0/.35));
+--r-s:8px;--r-m:12px;--r-l:16px;
+--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;
+--t-fast:120ms;--t-in:200ms;--ease-out:cubic-bezier(.2,.8,.2,1);
+--ui:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;--head:Overpass,var(--ui);--mono:'Overpass Mono',ui-monospace,Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.5 var(--ui);overflow:hidden;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+h1,h2,h3{margin:0;line-height:1.15;font-family:var(--head)}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px;border-radius:6px}
+[hidden]{display:none!important}
+
+/* ---------- buttons ---------- */
+.btn,button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:var(--s2);min-height:36px;padding:0 var(--s3);border-radius:var(--r-s);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap;transition:background-color var(--t-fast),border-color var(--t-fast),box-shadow var(--t-fast),transform var(--t-fast)}
+button:hover:not(:disabled),.btn:hover{border-color:var(--ink)}
+button:active:not(:disabled),.btn:active{transform:translateY(1px)}
+button:disabled{opacity:.45;cursor:default}
+.btn input{position:absolute;width:1px;height:1px;opacity:0}
+.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+.primary{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.primary:hover:not(:disabled){border-color:var(--acc);filter:brightness(1.07)}
+.ghost{border-color:transparent;background:transparent}
+.ghost:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 7%,transparent);border-color:transparent}
+.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 55%,transparent)}
+.danger.fill{background:var(--danger);border-color:var(--danger);color:var(--on)}
+.small{min-height:32px;padding:0 10px;font-size:13.5px}
+kbd{font:500 11.5px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 4px;background:var(--surface-2);color:var(--mut)}
+
+/* ---------- top bar ---------- */
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);padding:10px max(var(--s4),2vw);background:var(--surface);border-bottom:1px solid var(--line);box-shadow:var(--sh-1);position:relative;z-index:3}
+.brand{display:flex;align-items:center;gap:10px}
+.logo{width:28px;height:28px;border-radius:8px;flex:none;background:conic-gradient(from 45deg,var(--acc) 0 25%,color-mix(in srgb,var(--acc) 60%,var(--ink)) 0 50%,color-mix(in srgb,var(--acc) 35%,var(--bg)) 0 75%,color-mix(in srgb,var(--acc) 80%,var(--bg)) 0);box-shadow:inset 0 0 0 1px rgb(0 0 0/.08)}
+.top h1{font-size:18px;font-weight:800;white-space:nowrap;letter-spacing:-.01em}
+.name{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-s);padding:6px 10px;width:min(220px,40vw);font-weight:600;transition:border-color var(--t-fast)}
+.name:hover,.name:focus{border-color:var(--line-strong)}
+.saved{font-size:12.5px;color:var(--mut);margin-right:auto;display:inline-flex;align-items:center;gap:6px}
+.saved::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.saved:empty::before{display:none}
+.saved.bad::before{background:var(--danger)}
+.file{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.sep{width:1px;height:22px;background:var(--line);margin:0 2px}
+.theme{min-height:32px;border-radius:var(--r-s);border:1px solid var(--line);background:var(--surface);padding:0 6px;font-size:13px;color:var(--mut)}
+
+/* ---------- stage ---------- */
+.app{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 372px;min-height:0}
+.stage{position:relative;background:var(--sea);min-height:300px;overflow:hidden}
+.stage canvas{display:block;touch-action:none}
+.float{position:absolute;display:flex;gap:2px;align-items:center;padding:4px;border-radius:var(--r-m);background:var(--glass);backdrop-filter:blur(10px) saturate(1.2);-webkit-backdrop-filter:blur(10px) saturate(1.2);box-shadow:var(--sh-2);border:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+.float button{min-height:32px;padding:0 10px;font-size:13.5px;border-color:transparent;background:transparent}
+.float button:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 8%,transparent);border-color:transparent}
+.float button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.float .div{width:1px;align-self:stretch;margin:4px 3px;background:var(--line)}
+.tools{left:var(--s3);top:var(--s3);flex-wrap:wrap;max-width:calc(100% - 24px)}
+.views{right:var(--s3);top:var(--s3)}
+.pastebar{left:50%;top:var(--s3);transform:translateX(-50%);flex-wrap:wrap;justify-content:center;max-width:calc(100% - 24px);border-color:color-mix(in srgb,var(--acc) 45%,transparent)}
+.pastebar .what{font-size:13px;font-weight:600;padding:0 8px;color:var(--ink)}
+.pastebar label{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:0 8px;cursor:pointer}
+.pastebar input{accent-color:var(--acc)}
+.pastebar .primary{background:var(--acc);color:var(--on)}
+.status{position:absolute;left:var(--s3);right:var(--s3);bottom:var(--s3);display:flex;justify-content:space-between;align-items:flex-end;gap:var(--s3);pointer-events:none}
+.hint{margin:0;font-size:12.5px;color:var(--mut);background:var(--glass);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:4px 10px;border-radius:var(--r-s);max-width:min(640px,60%)}
+.coords{font:500 12.5px var(--mono);color:var(--ink);background:var(--glass);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:4px 10px;border-radius:var(--r-s);white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:var(--sh-1)}
+.coords:empty{display:none}
+.coords b{font-family:var(--ui);font-weight:600}
+.hotbar{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);display:flex;gap:4px;padding:6px;border-radius:var(--r-l);background:color-mix(in srgb,#0d1c24 62%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:var(--sh-2)}
+.hotbar:empty{display:none}
+.slot{position:relative;width:46px;height:46px;min-height:0;padding:0;border-radius:10px;border:2px solid transparent;background:rgb(255 255 255/.1);display:grid;place-items:center}
+.slot:hover:not(:disabled){border-color:rgb(255 255 255/.5);background:rgb(255 255 255/.16)}
+.slot[aria-pressed=true]{border-color:#fff;background:color-mix(in srgb,var(--acc) 50%,transparent)}
+.slot canvas,.slot .ph{width:32px;height:32px;image-rendering:pixelated}
+.slot .num{position:absolute;left:4px;top:1px;font-size:10.5px;font-weight:700;color:#fff;text-shadow:0 1px 2px #000}
+.ph{display:grid;place-items:center;border-radius:5px;background:var(--line);color:var(--ink);font-weight:700;font-size:15px}
+.msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:var(--s5);font-weight:600;color:var(--ink);pointer-events:none}
+.msg span{background:var(--surface);padding:var(--s4) var(--s5);border-radius:var(--r-l);max-width:440px;box-shadow:var(--sh-2)}
+.toast{position:absolute;left:50%;top:64px;transform:translate(-50%,-6px);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:var(--r-m);font-weight:600;font-size:13.5px;opacity:0;transition:opacity var(--t-in) var(--ease-out),transform var(--t-in) var(--ease-out);pointer-events:none;max-width:min(520px,90%);text-align:center;box-shadow:var(--sh-2);z-index:2}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.drop{position:absolute;inset:var(--s3);border:2px dashed var(--acc);border-radius:var(--r-l);display:none;place-items:center;font-weight:700;font-size:19px;color:var(--acc);background:color-mix(in srgb,var(--bg) 78%,transparent);text-align:center;padding:var(--s5)}
+.stage.over .drop{display:grid}
+
+/* ---------- side panel ---------- */
+.side{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--bg)}
+.tabs{display:flex;gap:2px;padding:var(--s2) var(--s3) 0;border-bottom:1px solid var(--line);background:var(--surface)}
+.tabs button{border:0;border-radius:0;background:none;min-height:40px;padding:0 var(--s3);color:var(--mut);font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button:hover:not(:disabled){color:var(--ink);border-color:transparent;border-bottom-color:var(--line-strong)}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
+.tabs .count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--warn-soft);color:var(--warn);font-size:11px;font-weight:700}
+.tabs .count:empty{display:none}
+.pane{flex:1;overflow-y:auto;padding:var(--s3);display:flex;flex-direction:column;gap:var(--s3)}
+.side h2{font-size:15px;font-weight:800;letter-spacing:-.005em}
+.res{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-m);padding:var(--s4);display:grid;gap:10px;box-shadow:var(--sh-1)}
+.res p{margin:0}
+.head{display:flex;align-items:center;justify-content:space-between;gap:var(--s2)}
+.row{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.sub{font-size:12px;font-weight:600;color:var(--mut);text-transform:none;margin-top:var(--s1)}
+.mut{color:var(--mut);font-size:13.5px}
+.ok{color:var(--ok);font-weight:600}
+.warn{color:var(--warn);font-weight:600}
+.search{width:100%;min-height:38px;border-radius:var(--r-s);border:1px solid var(--line-strong);background:var(--surface);padding:0 12px}
+.search:focus{border-color:var(--acc)}
+.results{display:grid;gap:1px;max-height:min(300px,34vh);overflow-y:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--line);border-radius:var(--r-s);background:var(--surface-2)}
+.results button{all:unset;box-sizing:border-box;display:flex;gap:10px;align-items:center;width:100%;padding:5px 8px;cursor:pointer;border-radius:6px;font-size:14px}
+.results button:hover,.results button:focus-visible{background:var(--acc-soft)}
+.results canvas,.results .ph{width:24px;height:24px;flex:none;image-rendering:pixelated;font-size:12px}
+.results small{color:var(--mut);margin-left:auto;font-size:12px}
+.results .tag{font-size:11px;color:var(--mut);margin-left:auto}
+.picked{display:grid;grid-template-columns:44px minmax(0,1fr);gap:2px 12px;align-items:center}
+.picked canvas,.picked .ph{width:44px;height:44px;image-rendering:pixelated;grid-row:span 2;border-radius:6px}
+.picked b{font-size:15.5px;font-weight:600;overflow-wrap:anywhere}
+.picked code{font:12px var(--mono);color:var(--mut);overflow-wrap:anywhere}
+.picked dl{grid-column:1 / -1;margin-top:var(--s2)}
+.states{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;font-size:13.5px}
+.states label{color:var(--mut);overflow-wrap:anywhere}
+.states select,select.wide{min-height:34px;border-radius:var(--r-s);border:1px solid var(--line-strong);background:var(--surface);padding:0 8px;width:100%}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;cursor:pointer}
+.check input{margin-top:3px;accent-color:var(--acc)}
+input[type=range]{width:100%;accent-color:var(--acc);min-height:28px}
+input[type=number]{width:72px;min-height:34px;border-radius:var(--r-s);border:1px solid var(--line-strong);background:var(--surface);padding:0 8px;font-variant-numeric:tabular-nums}
+.dims{display:flex;gap:var(--s2);flex-wrap:wrap}
+.dims label{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:var(--mut)}
+dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:13.5px}
+dt{color:var(--mut)}dd{margin:0;overflow-wrap:anywhere;font-weight:600;font-variant-numeric:tabular-nums}
+progress{width:100%;accent-color:var(--acc)}
+details summary{cursor:pointer;font-weight:600;font-size:13.5px;list-style:none;display:flex;align-items:center;gap:6px}
+details summary::-webkit-details-marker{display:none}
+details summary::before{content:"";width:6px;height:6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform var(--t-fast)}
+details[open] summary::before{transform:rotate(45deg)}
+.notes{margin:0;padding-left:18px;display:grid;gap:4px;font-size:13.5px;max-height:220px;overflow-y:auto}
+.notes:empty{display:none}
+#convPanel.has-notes .notes{color:var(--warn)}
+.callout{border-radius:var(--r-s);padding:10px 12px;font-size:13.5px;background:var(--surface-2);border:1px solid var(--line)}
+.callout.warn{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 30%,transparent);font-weight:500}
+.callout.ok{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 30%,transparent);font-weight:500}
+.list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.list li{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.list li span{flex:1}
+.list li small{color:var(--mut);font-variant-numeric:tabular-nums}
+.opts{display:grid;gap:12px;margin-top:10px}
+.field{display:grid;gap:4px;font-size:13.5px;font-weight:600}
+.field small{font-weight:400}
+.clip{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.clip:empty{display:none}
+
+/* ---------- dialogs ---------- */
+dialog{border:1px solid var(--line);border-radius:var(--r-l);background:var(--surface);color:var(--ink);padding:var(--s5);max-width:min(440px,calc(100vw - 32px));box-shadow:var(--sh-2)}
+dialog[open]{animation:pop var(--t-in) var(--ease-out)}
+@keyframes pop{from{opacity:0;transform:translateY(6px) scale(.98)}}
+dialog::backdrop{background:rgb(8 18 24/.5);backdrop-filter:blur(2px)}
+dialog form{display:grid;gap:var(--s3)}
+dialog h2{font-size:19px;font-weight:800}
+dialog .end{display:flex;flex-wrap:wrap;gap:var(--s2);justify-content:flex-end;margin-top:var(--s2)}
+.mats{max-height:min(52vh,440px);overflow-y:auto;border:1px solid var(--line);border-radius:var(--r-s)}
+.mats table{border-collapse:collapse;width:100%;font-size:13.5px}
+.mats th{position:sticky;top:0;background:var(--surface);text-align:left;font-size:12px;color:var(--mut);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line)}
+.mats td{padding:6px 10px;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+.mats tr:last-child td{border-bottom:0}
+.mats .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mats td:first-child{display:flex;align-items:center;gap:8px}
+.mats canvas,.mats .ph{width:22px;height:22px;image-rendering:pixelated;flex:none;font-size:11px}
+.wipe{display:grid;gap:6px}
+.wipe label{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:start;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-s);cursor:pointer;font-size:13.5px}
+.wipe label:has(input:checked){border-color:color-mix(in srgb,var(--danger) 50%,transparent);background:var(--danger-soft)}
+.wipe input{margin-top:3px;accent-color:var(--danger)}
+.wipe b{display:block;font-weight:600}
+.wipe small{color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+@media(max-width:900px){body{overflow:auto}.app{grid-template-columns:minmax(0,1fr)}.stage{height:62vh}.side{border-left:0}.pane{overflow:visible}.hint{display:none}.views{top:auto;bottom:var(--s3);right:var(--s3)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><h1>Structure editor</h1></div>
+  <input id="docName" class="name" aria-label="Structure name" spellcheck="false">
+  <span id="saveState" class="saved" role="status"></span>
+  <select id="theme" class="theme" aria-label="Colour theme">
+    <option value="system">System theme</option><option value="light">Light</option><option value="dark">Dark</option>
+  </select>
+  <!-- File actions: Bedrock .mcstructure and Java .nbt (through the structure converter), both ways. -->
+  <nav class="file" id="fileActions" aria-label="File">
+    <button id="newBtn" class="small ghost">New</button>
+    <label class="btn small" title="A Bedrock .mcstructure or a Java .nbt. Pick the add-on block file too if the .nbt has one.">Open .mcstructure or .nbt<input id="openFile" type="file" accept=".mcstructure,.nbt,.json" multiple></label>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="saveNbtBtn" class="small" title="For Java Edition">Save .nbt</button>
+    <button id="saveBtn" class="primary small" title="For Bedrock (Ctrl+S)">Save .mcstructure</button>
+    <button id="toMapBtn" class="small" hidden title="Add it to the map's Structures list, to place it in the world">Use on the map</button>
+  </nav>
+</header>
+<main class="app">
+  <div class="stage" id="stage">
+    <div class="tools float" role="toolbar" aria-label="Tools">
+      <button id="toolSelect" aria-pressed="true" title="Select a block to see what it is (I)">Select</button>
+      <button id="toolBuild" aria-pressed="false" title="Build (B)">Build</button>
+      <button id="toolBox" aria-pressed="false" title="Box select (V)">Box</button>
+      <span class="div" aria-hidden="true"></span>
+      <button id="undoBtn" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button id="redoBtn" title="Redo (Ctrl+Y)" disabled>Redo</button>
+    </div>
+    <div class="views float" role="toolbar" aria-label="Camera">
+      <button id="frameBtn" title="Show the whole structure (F)">Fit</button>
+      <button id="viewTop" title="Look straight down (T)">Top</button>
+      <button id="viewFront" title="Look from the south, at the front (G)">Front</button>
+      <button id="viewSide" title="Look from the east (H)">Side</button>
+    </div>
+    <div class="pastebar float" id="pasteBar" role="toolbar" aria-label="Paste" hidden>
+      <span class="what" id="pasteWhat"></span>
+      <span class="div" aria-hidden="true"></span>
+      <button id="pasteCw" title="Turn clockwise (R)">Turn right</button>
+      <button id="pasteCcw" title="Turn anticlockwise (Shift+R)">Turn left</button>
+      <button id="pasteMx" title="Mirror east to west (M)">Mirror ⇆</button>
+      <button id="pasteMz" title="Mirror north to south (Shift+M)">Mirror ⇅</button>
+      <label><input id="pasteAir" type="checkbox"> Paste air too</label>
+      <span class="div" aria-hidden="true"></span>
+      <button id="pasteDone" class="primary" title="Esc">Done</button>
+    </div>
+    <div class="msg" id="msg"><span>Choose your vanilla resource pack under Files to start.</span></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="hotbar" id="hotbar" aria-label="Recent blocks"></div>
+    <div class="status">
+      <p class="hint" id="hint"></p>
+      <span class="coords" id="coords" aria-live="off"></span>
+    </div>
+    <div class="drop">Drop a .mcstructure or .nbt, your vanilla pack, or the block list</div>
+  </div>
+
+  <aside class="side">
+    <div class="tabs" role="tablist" aria-label="Panels">
+      <button role="tab" id="tabBuild" aria-controls="paneBuild" aria-selected="true">Build</button>
+      <button role="tab" id="tabStruct" aria-controls="paneStruct" aria-selected="false">Structure</button>
+      <button role="tab" id="tabFiles" aria-controls="paneFiles" aria-selected="false">Files <span class="count" id="filesCount"></span></button>
+    </div>
+
+    <div class="pane" id="paneBuild" role="tabpanel" aria-labelledby="tabBuild">
+      <section class="res" id="selPanel">
+        <h2>Selected block</h2>
+        <div id="selInfo"></div>
+        <div class="row" id="selActions" hidden>
+          <button id="selUse" class="small" title="Build with this block, states and all">Build with this</button>
+        </div>
+      </section>
+
+      <section class="res" id="blockPanel">
+        <div class="head"><h2>Block</h2><kbd title="Press / to search">/</kbd></div>
+        <input id="search" class="search" type="search" placeholder="Search blocks: oak stairs, lantern…" aria-label="Search blocks" autocomplete="off" spellcheck="false">
+        <ul class="results" id="results" aria-label="Blocks"></ul>
+        <div class="picked" id="picked"></div>
+        <div class="states" id="states"></div>
+        <div class="row">
+          <button id="turnBtn" class="small" title="Turn the block (R, Shift+R the other way)">Turn <kbd>R</kbd></button>
+        </div>
+        <label class="check"><input id="autoStates" type="checkbox" checked> Set log direction and top or bottom halves from where I click</label>
+      </section>
+
+      <section class="res" id="boxPanel">
+        <h2>Box</h2>
+        <p class="mut" id="boxNone">Pick the <b>Box</b> tool and click two corners. Shift+click moves the second corner.</p>
+        <div id="boxTools" hidden>
+          <dl id="boxInfo"></dl>
+          <p class="sub">Fill</p>
+          <div class="row" style="margin-top:6px">
+            <button id="fillBtn" class="primary small" title="Enter">Fill with block</button>
+            <button id="hollowBtn" class="small" title="All six sides, empty inside">Hollow box</button>
+            <button id="wallsBtn" class="small" title="Four sides, open at the top and bottom">Walls</button>
+            <button id="clearBtn" class="small" title="Delete">Clear</button>
+          </div>
+          <p class="sub" style="margin-top:12px">Copy and move</p>
+          <div class="row" style="margin-top:6px">
+            <button id="copyBtn" class="small" title="Ctrl+C">Copy</button>
+            <button id="cutBtn" class="small" title="Ctrl+X: copy, then clear the box">Cut</button>
+            <button id="matBoxBtn" class="small">Materials in box</button>
+            <button id="dropBoxBtn" class="small ghost" title="Esc">Drop box</button>
+          </div>
+          <p class="sub" style="margin-top:12px">Replace blocks in the box</p>
+          <select id="replaceFrom" class="wide" aria-label="Block to replace" style="margin-top:6px"></select>
+          <label class="check" style="margin-top:6px"><input id="replaceExact" type="checkbox"> Only this exact state</label>
+          <label class="check"><input id="keepStates" type="checkbox" checked> Keep matching states (stairs stay turned the same way)</label>
+          <div class="row" style="margin-top:6px">
+            <button id="replaceBtn" class="small">Replace with block</button>
+            <button id="removeBtn" class="small">Remove these</button>
+          </div>
+        </div>
+        <div class="clip" id="clipInfo"></div>
+      </section>
+    </div>
+
+    <div class="pane" id="paneStruct" role="tabpanel" aria-labelledby="tabStruct" hidden>
+      <section class="res" id="structPanel">
+        <div class="head"><h2>Structure</h2><button id="matAllBtn" class="small">Material list</button></div>
+        <dl id="stats"></dl>
+        <p class="sub">Size</p>
+        <div class="dims">
+          <label>X <input id="sizeX" type="number" min="1" max="64"></label>
+          <label>Y <input id="sizeY" type="number" min="1" max="384"></label>
+          <label>Z <input id="sizeZ" type="number" min="1" max="64"></label>
+          <button id="resizeBtn" class="small">Change size</button>
+        </div>
+        <p class="mut">Blocks stay put from the 0,0,0 corner. Up to 64 × 384 × 64, the biggest a structure block saves.</p>
+        <p class="sub">Erasing leaves</p>
+        <label class="check"><input type="radio" name="eraseTo" value="air" checked> Air: the space is cleared when the structure is loaded</label>
+        <label class="check"><input type="radio" name="eraseTo" value="void"> Structure void: the world's block stays</label>
+        <div class="row"><button id="previousBtn" class="small" hidden>Bring back the structure before this one</button></div>
+      </section>
+
+      <section class="res" id="layerPanel">
+        <h2>Layers</h2>
+        <label for="layer" id="layerLabel">All layers</label>
+        <input id="layer" type="range" min="0" max="1" value="1">
+        <div class="row">
+          <button id="layerDown" class="small" title="[ or Page Down">Down</button>
+          <button id="layerUp" class="small" title="] or Page Up">Up</button>
+          <button id="layerAll" class="small ghost">All</button>
+        </div>
+        <p class="mut">Showing only some layers lets you build inside. Clicking the grid places blocks on the top layer shown.</p>
+      </section>
+    </div>
+
+    <div class="pane" id="paneFiles" role="tabpanel" aria-labelledby="tabFiles" hidden>
+      <section class="res" id="packBox">
+        <h2>Textures</h2>
+        <div id="packNeeded">
+          <p class="mut">The editor draws blocks with your own copy of Minecraft's vanilla resource pack. It stays on your computer, and this browser remembers it for next time.</p>
+        </div>
+        <div class="row" id="packButtons">
+          <label class="btn primary small">Choose pack .zip<input id="packZip" type="file" accept=".zip,.mcpack"></label>
+          <label class="btn small">Choose pack folder<input id="packDir" type="file" webkitdirectory multiple></label>
+        </div>
+        <p class="mut" id="packWhere">Where to find it: the game's <b>data/resource_packs/vanilla</b> folder, or the <b>resource_pack</b> folder in Mojang's bedrock-samples download.</p>
+        <progress id="packProgress" max="1" value="0" hidden></progress>
+        <p id="packStatus" class="mut"></p>
+      </section>
+
+      <section class="res" id="convPanel">
+        <div class="head"><h2>Java conversion</h2><button id="javaCheckBtn" class="small" title="See what wouldn't convert, without saving">Check for Java</button></div>
+        <p id="convStatus" class="mut">Open a Java .nbt, or save as .nbt, and anything that couldn't be converted is listed here.</p>
+        <ul class="notes" id="convNotes"></ul>
+        <ul class="list" id="javaMissing"></ul>
+        <div class="row"><button id="saveSidecar" class="small" hidden>Save the add-on block file</button></div>
+        <details>
+          <summary>Options for add-on blocks</summary>
+          <div class="opts">
+            <label class="field">Stand-in block for Java
+              <input id="placeholder" class="search" type="text" placeholder="minecraft:magenta_wool" autocomplete="off" spellcheck="false">
+              <small class="mut">Add-on blocks have no Java version. Leave this empty to leave their spots empty in the .nbt. Either way they're kept in a separate add-on block file.</small>
+            </label>
+            <label class="field">Add-on block file (.json)
+              <input id="sidecarFile" type="file" accept=".json">
+              <small class="mut" id="sidecarStatus"></small>
+              <small class="mut">The file saved with a .nbt. Load it before opening that .nbt to put the add-on blocks back.</small>
+            </label>
+            <label class="field">Your own block map (.json)
+              <input id="mapFile" type="file" accept=".json">
+              <small class="mut" id="mapStatus"></small>
+              <small class="mut">Swaps blocks on purpose, for example a Java block to one of your add-on blocks.</small>
+            </label>
+            <div class="row"><button id="clearMapBtn" class="small">Forget the map and add-on block file</button></div>
+          </div>
+        </details>
+      </section>
+
+      <section class="res" id="listPanel">
+        <h2>Block list</h2>
+        <p id="listStatus" class="mut"></p>
+        <div class="row"><label class="btn small">Load block list<input id="listFile" type="file" accept=".json,.txt,.log"></label></div>
+        <p class="mut">Accepts the server log from the Block List Dump add-on, or the JSON made from it.</p>
+      </section>
+
+      <section class="res" id="dataPanel">
+        <h2>Saved in this browser</h2>
+        <p class="mut">The editor keeps these on this computer only, so your work and your pack are still here next time.</p>
+        <ul class="list" id="dataList"></ul>
+        <div class="row"><button id="clearDataBtn" class="small danger">Clear saved data…</button></div>
+      </section>
+    </div>
+  </aside>
+</main>
+
+<dialog id="newDialog">
+  <form method="dialog">
+    <h2>New structure</h2>
+    <label class="field">Name <input id="newName" class="search" value="my build"></label>
+    <div class="dims">
+      <label>X <input id="newX" type="number" min="1" max="64" value="32"></label>
+      <label>Y <input id="newY" type="number" min="1" max="384" value="24"></label>
+      <label>Z <input id="newZ" type="number" min="1" max="64" value="32"></label>
+    </div>
+    <p class="mut">The structure you have now stays in this browser: "Bring back the structure before this one" under Structure opens it again.</p>
+    <div class="end"><button value="cancel" class="small ghost">Cancel</button><button value="ok" class="primary small">Create</button></div>
+  </form>
+</dialog>
+
+<dialog id="matDialog">
+  <form method="dialog">
+    <h2 id="matTitle">Material list</h2>
+    <p class="mut" id="matSummary"></p>
+    <div class="mats"><table><thead><tr><th>Block</th><th class="n">Count</th><th class="n">Stacks of 64</th></tr></thead><tbody id="matRows"></tbody></table></div>
+    <p class="mut">Doors, beds and tall plants count once, not once per half. Water and lava are left out.</p>
+    <div class="end"><button type="button" id="matCopy" class="small">Copy as text</button><button value="close" class="primary small">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="clearDialog">
+  <form method="dialog">
+    <h2>Clear saved data?</h2>
+    <p>Pick what to delete from this browser. This can't be undone.</p>
+    <div class="wipe" id="wipeList"></div>
+    <p class="callout warn" id="wipeWarn" hidden></p>
+    <div class="row"><button type="button" id="wipeSaveFirst" class="small">Save .mcstructure first</button></div>
+    <div class="end"><button value="cancel" class="small ghost">Keep everything</button><button value="wipe" id="wipeGo" class="small danger fill">Delete selected</button></div>
+  </form>
+</dialog>
+<script type="module" src="/structure/window.ts"></script>
+</body>
+</html>

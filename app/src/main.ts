@@ -810,6 +810,9 @@ exportForm.addEventListener("submit", async (e) => {
       (report.cave_blocks
         ? `${report.cave_blocks.toLocaleString()} blocks carved into caves` +
           (report.lava_blocks ? `, ${report.lava_blocks.toLocaleString()} of them lava` : "") +
+          (report.water_blocks
+            ? `${report.lava_blocks ? " and" : ","} ${report.water_blocks.toLocaleString()} ${report.lava_blocks ? "" : "of them "}water`
+            : "") +
           ".\n"
         : "") +
       `You'll start at ${x} ${y} ${z}.`,
@@ -868,6 +871,7 @@ function openCaveSettings() {
   cavesField("lowest").value = String(c.lowest);
   cavesField("cover").value = String(c.cover);
   cavesField("lava").value = String(c.lava_below);
+  cavesField("water").value = String(c.water_below);
   cavesField("seed").value = String(c.seed);
   for (const i of [0, 1, 2]) {
     const pct = String(Math.round((c.everywhere[i] / 255) * 100));
@@ -889,15 +893,18 @@ cavesForm.addEventListener("submit", async (e) => {
     lowest: num(cavesForm, "lowest"),
     cover: num(cavesForm, "cover"),
     lava_below: num(cavesForm, "lava"),
+    water_below: num(cavesForm, "water"),
     everywhere: [ev(0), ev(1), ev(2), info.settings.caves.everywhere[3]],
   };
-  if (![caves.seed, caves.lowest, caves.cover, caves.lava_below].every(Number.isFinite)) {
+  if (![caves.seed, caves.lowest, caves.cover, caves.lava_below, caves.water_below].every(Number.isFinite)) {
     $("caves-error").textContent = "Fill in every number.";
     return;
   }
   try {
     update(await api.setSettings({ ...info.settings, caves }));
     cavesDialog.close();
+    // The 3D view's blocks show the caves.
+    view3d?.refreshAll();
   } catch (err) {
     $("caves-error").textContent = errorText(err);
   }

@@ -13,8 +13,10 @@
 //!   air; painted inland it makes a hidden room.
 //!
 //! Caves and caverns stay `cover` blocks under the surface (0 lets them break through),
-//! never reach the bedrock floor, and turn to lava at or below `lava_below`. Nothing opens
-//! to the sky where the column or a neighbour is under the sea, so the sea can't drain in.
+//! never reach the bedrock floor, and turn to lava at or below `lava_below`. Above the lava
+//! and at or below `water_below` they hold water, but only lower than every neighbouring
+//! column's top, so it can't run out of a hillside. Nothing opens to the sky where the
+//! column or a neighbour is under the sea, so the sea can't drain in.
 
 use bedrock::world::MIN_Y;
 
@@ -67,6 +69,9 @@ pub struct CaveSettings {
     /// Hollow blocks at or below this y are lava, like deep caves in the game.
     /// At or below the bedrock floor, there is none.
     pub lava_below: i32,
+    /// Hollow blocks above the lava and at or below this y are water, like the game's
+    /// underground lakes. At or below the bedrock floor, there is none.
+    pub water_below: i32,
     /// How much of each kind the whole map gets where nothing is painted, 0 to 255, in
     /// [`Cave::ALL`] order. Overhangs are always painted, so their value is not used.
     pub everywhere: [u8; 4],
@@ -79,6 +84,7 @@ impl Default for CaveSettings {
             lowest: -58,
             cover: 8,
             lava_below: -55,
+            water_below: MIN_Y,
             everywhere: [0; 4],
         }
     }
@@ -89,6 +95,7 @@ impl Default for CaveSettings {
 pub enum Fill {
     Air,
     Lava,
+    Water,
 }
 
 /// Overhangs keep this many blocks of roof (give or take one).
@@ -113,12 +120,15 @@ impl CaveSettings {
 
     /// Calls `carve` for every block of the column at `x`, `z` (top block at `top`) that
     /// becomes hollow. `wet` says the column or a neighbour is under the sea: then nothing
-    /// opens to the sky there.
+    /// opens to the sky there. `lowest_around` is the lowest top of the four columns
+    /// around it: water stays below it.
+    #[allow(clippy::too_many_arguments)]
     pub fn carve_column(
         &self,
         x: i32,
         z: i32,
         top: i32,
+        lowest_around: i32,
         amounts: Amounts,
         wet: bool,
         mut carve: impl FnMut(i32, Fill),
@@ -130,6 +140,8 @@ impl CaveSettings {
         let fill = |y: i32| {
             if y <= self.lava_below && self.lava_below > MIN_Y + 1 {
                 Fill::Lava
+            } else if y <= self.water_below && y < lowest_around.min(top) {
+                Fill::Water
             } else {
                 Fill::Air
             }
@@ -200,7 +212,7 @@ impl CaveSettings {
     /// Whether the column's top block is carved away, so nothing should grow on it.
     pub fn opens_top(&self, x: i32, z: i32, top: i32, amounts: Amounts, wet: bool) -> bool {
         let mut open = false;
-        self.carve_column(x, z, top, amounts, wet, |y, _| open |= y == top);
+        self.carve_column(x, z, top, top, amounts, wet, |y, _| open |= y == top);
         open
     }
 }
@@ -243,9 +255,10 @@ mod tests {
         let (mut air, mut lava) = (0, 0);
         for x in 0..64 {
             for z in 0..64 {
-                settings.carve_column(x, z, top, amounts, false, |_, f| match f {
+                settings.carve_column(x, z, top, top, amounts, false, |_, f| match f {
                     Fill::Air => air += 1,
                     Fill::Lava => lava += 1,
+                    Fill::Water => {}
                 });
             }
         }
@@ -290,7 +303,7 @@ mod tests {
         let mut lowest = i32::MAX;
         for x in 0..64 {
             for z in 0..64 {
-                s.carve_column(x, z, 70, [255, 255, 0, 0], false, |y, _| {
+                s.carve_column(x, z, 70, 70, [255, 255, 0, 0], false, |y, _| {
                     highest = highest.max(y);
                     lowest = lowest.min(y);
                 });
@@ -329,14 +342,14 @@ mod tests {
     fn overhangs_keep_a_roof_and_grow_with_the_brush() {
         let s = CaveSettings::default();
         let mut ys = Vec::new();
-        s.carve_column(5, 5, 90, [0, 0, 0, 255], false, |y, f| {
+        s.carve_column(5, 5, 90, 90, [0, 0, 0, 255], false, |y, f| {
             assert_eq!(f, Fill::Air);
             ys.push(y);
         });
         assert!(ys.iter().all(|&y| y <= 90 - OVERHANG_ROOF + 2));
         assert!(ys.len() >= 12, "{}", ys.len());
         let mut half = 0;
-        s.carve_column(5, 5, 90, [0, 0, 0, 128], false, |_, _| half += 1);
+        s.carve_column(5, 5, 90, 90, [0, 0, 0, 128], false, |_, _| half += 1);
         assert!(half < ys.len() && half > 4);
         assert!(!s.opens_top(5, 5, 90, [0, 0, 0, 255], false));
         assert_eq!(s.amounts([0, 0, 0, 9]), [0, 0, 0, 9]);
@@ -345,5 +358,61 @@ mod tests {
             ..s
         };
         assert_eq!(everywhere.amounts([10, 0, 0, 9]), [40, 0, 0, 9]);
+    }
+
+    #[test]
+    fn water_fills_low_caves_above_the_lava_and_under_the_neighbours() {
+        let s = CaveSettings {
+            lowest: -40,
+            cover: 4,
+            lava_below: -30,
+            water_below: 10,
+            ..CaveSettings::default()
+        };
+        let (mut air, mut lava, mut water) = (0, 0, 0);
+        for x in 0..64 {
+            for z in 0..64 {
+                s.carve_column(x, z, 60, 60, [255, 255, 0, 0], false, |y, f| match f {
+                    Fill::Air => {
+                        assert!(y > 10 || y <= -30);
+                        air += 1
+                    }
+                    Fill::Lava => {
+                        assert!(y <= -30);
+                        lava += 1
+                    }
+                    Fill::Water => {
+                        assert!(y > -30 && y <= 10);
+                        water += 1
+                    }
+                });
+            }
+        }
+        assert!(air > 0 && lava > 0 && water > 0, "{air} {lava} {water}");
+        // Next to a column whose top is at y 0, water stays under y 0.
+        for x in 0..64 {
+            for z in 0..64 {
+                s.carve_column(x, z, 60, 0, [255, 255, 0, 0], false, |y, f| {
+                    if f == Fill::Water {
+                        assert!(y < 0);
+                    }
+                });
+            }
+        }
+        // By default there is none.
+        let (_, _) = hollow(&CaveSettings::default(), [255, 255, 0, 0], 70);
+        for x in 0..32 {
+            for z in 0..32 {
+                CaveSettings::default().carve_column(
+                    x,
+                    z,
+                    70,
+                    70,
+                    [255, 255, 255, 0],
+                    false,
+                    |_, f| assert_ne!(f, Fill::Water),
+                );
+            }
+        }
     }
 }

@@ -279,10 +279,12 @@
           <label class="field">Deepest caves at y <input name="lowest" type="number" min="-62" max="319" /></label>
           <label class="field">Ground kept over them (blocks) <input name="cover" type="number" min="0" max="64" /></label>
           <label class="field">Lava at or below y <input name="lava" type="number" min="-64" max="319" /></label>
+          <label class="field">Water at or below y <input name="water" type="number" min="-64" max="319" /></label>
           <label class="field">Pattern number <input name="seed" type="number" min="0" max="4294967295" /></label>
         </div>
         <p class="hint">With 0 blocks kept, caves and caverns can break through the surface.
-          Nothing opens up next to the sea, so it can't drain in. Set lava to -64 for none.
+          Nothing opens up next to the sea, so it can't drain in. Water fills caves between the lava and its height, staying lower than the ground
+          around it so it can't run out of a hillside. Set lava or water to -64 for none.
           A new pattern number gives different caves in the same places.</p>
         <h3>Under the whole map, even where you haven't painted</h3>
         <label class="slider"><span>Caves <span><output id="ev-0-out">0</output>%</span></span>

@@ -163,6 +163,7 @@ pub struct Caves {
     pub lowest: i32,
     pub cover: i32,
     pub lava_below: i32,
+    pub water_below: i32,
     pub everywhere: [u8; 4],
 }
 
@@ -179,6 +180,7 @@ impl From<&terrain::caves::CaveSettings> for Caves {
             lowest: c.lowest,
             cover: c.cover,
             lava_below: c.lava_below,
+            water_below: c.water_below,
             everywhere: c.everywhere,
         }
     }
@@ -192,6 +194,7 @@ impl From<&Caves> for terrain::caves::CaveSettings {
             lowest: c.lowest.clamp(MIN_Y + 2, MAX_Y),
             cover: c.cover.clamp(0, 64),
             lava_below: c.lava_below.clamp(MIN_Y, MAX_Y),
+            water_below: c.water_below.clamp(MIN_Y, MAX_Y),
             everywhere: c.everywhere,
         }
     }

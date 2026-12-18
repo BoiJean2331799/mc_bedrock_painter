@@ -657,3 +657,32 @@ fn a_saved_heightmap_brings_the_same_ground_back() {
     }
     let _ = fs::remove_file(png);
 }
+
+#[test]
+fn caves_hold_water_between_the_lava_and_its_height() {
+    let mut settings = Settings::default();
+    settings.caves.everywhere = [255, 255, 0, 0];
+    settings.caves.water_below = 30;
+    let mut p = Project::flat(settings, 96, 96, 90.0).unwrap();
+    let (world, report) = p.to_world().unwrap();
+    assert!(report.water_blocks > 1000, "{}", report.water_blocks);
+    assert!(report.lava_blocks > 0);
+    let (mut water, mut above) = (0, 0);
+    for x in -48..48 {
+        for z in -48..48 {
+            for y in -60..90 {
+                if world.block(world.get(x, y, z)).name == "minecraft:water" {
+                    water += 1;
+                    if y > 30 {
+                        above += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(water > 1000, "{water}");
+    assert_eq!(above, 0, "no water above y 30");
+    // Old project files have no water setting: none.
+    let old: crate::Caves = serde_json::from_str(r#"{"seed":1,"lowest":-58}"#).unwrap();
+    assert_eq!(old.water_below, bedrock::world::MIN_Y);
+}

@@ -57,7 +57,8 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      **Overhangs** hollow out the ground under a thin roof, for cliffs and ledges. Each stroke
      adds more, and the map shows striped areas where caves go. **Cave settings…** sets the
      deepest y, how many blocks of ground stay over them (0 lets them break through), where
-     lava fills the bottom, a pattern number (another number gives other caves in the same
+     lava fills the bottom, where water fills them above the lava (kept lower than the ground
+     around it, so it can't run out of a hillside), a pattern number (another number gives other caves in the same
      places), and how many caves, caverns and chasms go under the whole map. Nothing opens up
      next to the sea, so it can't drain in.
    - Pick from the list under the tools. Tick **Erase** (or press X) to remove what you picked.
@@ -102,7 +103,9 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 7. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
    move and zoom, and changes while you paint. Drag in it to turn, right-drag to move, scroll
    to zoom. It shows painted ground and trees too. **Blocks near the middle** shows the
-   128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures).
+   128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures),
+   with painted caves cut out of them down to 64 blocks under the ground, and their water
+   and lava shown.
 8. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file, a `.zip`
    file or a world folder for a server, with the world name, game mode, sea level and snow
    line. A `.zip` holds the same world as a `.mcworld` (rename it to open it in the game);

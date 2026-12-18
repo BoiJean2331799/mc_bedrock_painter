@@ -24,6 +24,8 @@ export interface Caves {
   lowest: number;
   cover: number;
   lava_below: number;
+  /** Hollow blocks above the lava and at or below this y hold water. */
+  water_below: number;
   /** Caves, caverns, chasms and overhangs under the whole map, 0 to 255 (overhangs unused). */
   everywhere: [number, number, number, number];
 }
@@ -187,6 +189,7 @@ export interface ExportReport {
   packs: number;
   cave_blocks: number;
   lava_blocks: number;
+  water_blocks: number;
   spawn: [number, number, number];
   seconds: number;
 }
@@ -281,6 +284,9 @@ export const api = {
   undo: () => invoke<Info>("undo"),
   redo: () => invoke<Info>("redo"),
   /** Heights (f32, NaN where empty) on a grid of nx by nz points, `step` blocks apart. */
+  /** Runs of hollow blocks for the 3D view (see the Rust side's `cave_runs`). */
+  caveRuns: (x0: number, z0: number, w: number, h: number) =>
+    invoke<ArrayBuffer>("cave_runs", { x0, z0, w, h }),
   heights: (x0: number, z0: number, nx: number, nz: number, step: number) =>
     invoke<ArrayBuffer>("heights", { x0, z0, nx, nz, step }),
   /** 4 bytes per column: top block (i16, -32768 when empty), kind of ground, 0. */

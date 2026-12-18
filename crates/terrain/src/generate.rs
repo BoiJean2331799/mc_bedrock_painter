@@ -141,6 +141,8 @@ pub struct Report {
     /// Blocks carved out by cave layers, and how many of them are lava.
     pub cave_blocks: usize,
     pub lava_blocks: usize,
+    /// Of those, how many hold water.
+    pub water_blocks: usize,
 }
 
 impl Report {
@@ -168,6 +170,7 @@ impl Report {
         self.scattered += other.scattered;
         self.cave_blocks += other.cave_blocks;
         self.lava_blocks += other.lava_blocks;
+        self.water_blocks += other.water_blocks;
         self
     }
 
@@ -530,6 +533,7 @@ fn build(
         .map(|(_, d)| d.as_slice());
     // Caves: what each column has, and whether it or a neighbour is under the sea.
     let lava = world.id(&bedrock::blocks::lava());
+    let water = world.id(&bedrock::blocks::water());
     let any_caves = !grid.caves.is_empty() || settings.caves.everywhere[..3].iter().any(|&e| e > 0);
     let cave_at = |px: i32, pz: i32, top: i32| -> (Amounts, bool) {
         let i = grid.index(px, pz);
@@ -604,19 +608,31 @@ fn build(
                     if any_caves {
                         let (amounts, wet) = cave_at(px, pz, top);
                         let (ux, uz) = (lx as usize, lz as usize);
+                        // Past the map's edge there is no ground, so no water next to it.
+                        let lowest_around = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                            .iter()
+                            .map(|(dx, dz)| grid.at(px + dx, pz + dz).unwrap_or(i32::MIN))
+                            .min()
+                            .unwrap_or(top);
                         settings.caves.carve_column(
                             cx * 16 + lx,
                             cz * 16 + lz,
                             top,
+                            lowest_around,
                             amounts,
                             wet,
                             |y, fill| {
                                 report.cave_blocks += 1;
-                                if fill == Fill::Lava {
-                                    report.lava_blocks += 1;
-                                    chunk.set(ux, y, uz, lava);
-                                } else {
-                                    chunk.set(ux, y, uz, 0);
+                                match fill {
+                                    Fill::Lava => {
+                                        report.lava_blocks += 1;
+                                        chunk.set(ux, y, uz, lava);
+                                    }
+                                    Fill::Water => {
+                                        report.water_blocks += 1;
+                                        chunk.set(ux, y, uz, water);
+                                    }
+                                    Fill::Air => chunk.set(ux, y, uz, 0),
                                 }
                             },
                         );

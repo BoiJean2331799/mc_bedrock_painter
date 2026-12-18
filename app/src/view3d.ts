@@ -478,16 +478,19 @@ export class View3D {
   private loadBlocks(area: { x0: number; z0: number }) {
     return this.once("blocks", async () => {
       const a = this.blockArea ?? area;
-      const bytes = new DataView(await api.surface(a.x0, a.z0, BLOCK_AREA, BLOCK_AREA));
+      const [surface, caves] = await Promise.all([
+        api.surface(a.x0, a.z0, BLOCK_AREA, BLOCK_AREA),
+        api.caveRuns(a.x0, a.z0, BLOCK_AREA, BLOCK_AREA),
+      ]);
       if (a !== this.blockArea) {
         if (this.blockArea) this.again.add("blocks");
         return;
       }
-      this.buildBlocks(a, bytes);
+      this.buildBlocks(a, new DataView(surface), new DataView(caves));
     });
   }
 
-  private buildBlocks(a: { x0: number; z0: number }, bytes: DataView) {
+  private buildBlocks(a: { x0: number; z0: number }, bytes: DataView, caveBytes: DataView) {
     const n = BLOCK_AREA;
     if (bytes.byteLength !== n * n * 4) return;
     const top = (i: number, j: number): number | null => {
@@ -497,14 +500,38 @@ export class View3D {
     };
     const kind = (i: number, j: number) => bytes.getUint8((j * n + i) * 4 + 2);
 
-    // Each column is its top block plus a column under it, down to its lowest neighbour.
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    const tops = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), n * n);
-    const sides = new THREE.InstancedMesh(box.clone(), new THREE.MeshLambertMaterial(), n * n);
-    const m = new THREE.Matrix4();
+    // Hollow runs carved by caves, by column: [lowest y, highest y, fill (0 air, 1 water,
+    // 2 lava)], lowest first.
+    const runs = new Map<number, [number, number, number][]>();
+    for (let o = 0; o + 10 <= caveBytes.byteLength; o += 10) {
+      const index = caveBytes.getUint32(o, true);
+      const run: [number, number, number] = [
+        caveBytes.getInt16(o + 4, true),
+        caveBytes.getInt16(o + 6, true),
+        caveBytes.getUint8(o + 8),
+      ];
+      const list = runs.get(index);
+      if (list) list.push(run);
+      else runs.set(index, [run]);
+    }
+    // The lowest open (air) block of a column that the blocks around it may be seen from:
+    // just above its top, or the bottom of its lowest cave.
+    const open = (i: number, j: number): number | null => {
+      const y = top(i, j);
+      if (y === null) return null;
+      let low = y + 1;
+      for (const [lo, , fill] of runs.get(j * n + i) ?? []) if (fill === 0) low = Math.min(low, lo);
+      return low;
+    };
+
+    // Each column is solid from under its lowest open neighbour (or cave) up to its top,
+    // less its caves. Every solid stretch is one stretched block.
+    type Box = [number, number, number, number, number]; // x, z, bottom, top (both in), colour
+    const caps: Box[] = [];
+    const walls: Box[] = [];
+    const fluids: Box[] = [];
     const c = new THREE.Color();
-    let nt = 0;
-    let ns = 0;
+    const STONE = new THREE.Color().setHex(0x7d7d7d, THREE.SRGBColorSpace);
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const y = top(i, j);
@@ -512,34 +539,59 @@ export class View3D {
         const k = kind(i, j);
         const x = a.x0 + i;
         const z = a.z0 + j;
+        const mine = runs.get(j * n + i) ?? [];
+        const around = [open(i + 1, j), open(i - 1, j), open(i, j + 1), open(i, j - 1)];
+        // At the edge of the area, show some depth instead of a hole.
+        let lowest = around.some((v) => v === null) ? y - 6 : Math.min(...(around as number[]));
+        for (const [lo, , fill] of mine) if (fill === 0) lowest = Math.min(lowest, lo - 1);
+        const bottom = Math.max(Math.min(lowest, y), y - 64);
         // A little light and dark from block to block, so single blocks stand out.
         const jitter = 0.94 + (((x * 73856093) ^ (z * 19349663)) & 15) / 125;
-        m.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
-        tops.setMatrixAt(nt, m);
-        this.groundColour(k, true, c).multiplyScalar(jitter);
-        tops.setColorAt(nt++, c);
-        const around = [top(i + 1, j), top(i - 1, j), top(i, j + 1), top(i, j - 1)];
-        // At the edge of the area, show some depth instead of a hole.
-        const lowest = around.some((v) => v === null) ? y - 6 : Math.min(...(around as number[]));
-        const bottom = Math.max(lowest + 1, y - 64);
-        if (bottom < y) {
-          const height = y - bottom;
-          m.makeScale(1, height, 1).setPosition(x + 0.5, bottom + height / 2, z + 0.5);
-          sides.setMatrixAt(ns, m);
-          this.groundColour(k, false, c).multiplyScalar(jitter);
-          sides.setColorAt(ns++, c);
+        // Walk down from the top, cutting out the caves.
+        let from = y;
+        const cut = [...mine].sort((p, q) => q[1] - p[1]);
+        const solid = (hi: number, lo: number) => {
+          if (hi < lo || hi < bottom) return;
+          lo = Math.max(lo, bottom);
+          const isTop = hi === y;
+          if (isTop) {
+            caps.push([x, z, y, y, this.groundColour(k, true, c).multiplyScalar(jitter).getHex()]);
+            if (y - 1 >= lo)
+              walls.push([x, z, lo, y - 1, this.groundColour(k, false, c).multiplyScalar(jitter).getHex()]);
+          } else {
+            walls.push([x, z, lo, hi, c.copy(STONE).multiplyScalar(jitter).getHex()]);
+          }
+        };
+        for (const [lo, hi, fill] of cut) {
+          solid(from, hi + 1);
+          if (fill !== 0 && hi >= bottom) {
+            fluids.push([x, z, Math.max(lo, bottom), hi, fill === 1 ? 0x3f76e4 : 0xd96a1c]);
+          }
+          from = Math.min(from, lo - 1);
         }
+        solid(from, bottom);
       }
     }
-    tops.count = nt;
-    sides.count = ns;
-    for (const mesh of [tops, sides]) {
+    const meshOf = (boxes: Box[], material: THREE.Material) => {
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, Math.max(1, boxes.length));
+      const m = new THREE.Matrix4();
+      boxes.forEach(([x, z, lo, hi, colour], idx) => {
+        const height = hi - lo + 1;
+        m.makeScale(1, height, 1).setPosition(x + 0.5, lo + height / 2, z + 0.5);
+        mesh.setMatrixAt(idx, m);
+        mesh.setColorAt(idx, c.setHex(colour, THREE.SRGBColorSpace));
+      });
+      mesh.count = boxes.length;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
-    }
+      return mesh;
+    };
+    const tops = meshOf(caps, new THREE.MeshLambertMaterial());
+    const sides = meshOf(walls, new THREE.MeshLambertMaterial());
+    const liquid = meshOf(fluids, new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.85 }));
     this.clearBlocks();
-    this.blocks.add(tops, sides);
+    this.blocks.add(tops, sides, liquid);
     this.hole.value.set(a.x0, a.z0, a.x0 + n, a.z0 + n);
     this.needsRender = true;
   }

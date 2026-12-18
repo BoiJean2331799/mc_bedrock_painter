@@ -2,6 +2,7 @@
 //! of each column, worked out by the same rules the export uses.
 
 use bedrock::world::{MAX_Y, MIN_Y};
+use terrain::caves::{Cave, Fill};
 use terrain::generate::to_block;
 use terrain::surface::{Ground, Rules};
 
@@ -162,6 +163,82 @@ impl Project {
         }
         Ok(out)
     }
+
+    /// The caves an export carves in the `w` x `h` area at (`x0`, `z0`), for the 3D view: runs
+    /// of hollow blocks as (column index in row order, lowest y, highest y, what fills
+    /// them), only down to `depth` blocks under each column's top.
+    pub fn cave_runs(
+        &mut self,
+        x0: i32,
+        z0: i32,
+        w: usize,
+        h: usize,
+        depth: i32,
+    ) -> Result<Vec<(usize, i32, i32, Fill)>> {
+        let caves = terrain::caves::CaveSettings::from(&self.settings.caves);
+        let layers: Vec<Option<crate::LayerId>> =
+            Cave::ALL.iter().map(|c| self.layer_id(c.name())).collect();
+        if layers.iter().all(Option::is_none) && caves.everywhere[..3].iter().all(|&e| e == 0) {
+            return Ok(Vec::new());
+        }
+        // Tops with a border of one, for the columns around each.
+        let (bw, bh) = (w + 2, h + 2);
+        let mut tops = Vec::with_capacity(bw * bh);
+        for z in z0 - 1..z0 + h as i32 + 1 {
+            for x in x0 - 1..x0 + w as i32 + 1 {
+                tops.push(self.top_block(x, z)?);
+            }
+        }
+        let sea = self.settings.sea_level;
+        let mut runs: Vec<(usize, i32, i32, Fill)> = Vec::new();
+        let mut column: Vec<(i32, Fill)> = Vec::new();
+        for j in 0..h {
+            for i in 0..w {
+                let Some(top) = tops[(j + 1) * bw + i + 1] else {
+                    continue;
+                };
+                let (x, z) = (x0 + i as i32, z0 + j as i32);
+                let mut painted = [0u8; 4];
+                for (k, layer) in layers.iter().enumerate() {
+                    if let Some(id) = layer {
+                        painted[k] = self.layer(x, z, *id)?;
+                    }
+                }
+                let amounts = caves.amounts(painted);
+                if amounts == [0; 4] {
+                    continue;
+                }
+                let around =
+                    [(2, 1), (0, 1), (1, 2), (1, 0)].map(|(di, dj)| tops[(j + dj) * bw + i + di]);
+                let wet = top < sea || around.iter().any(|t| t.is_some_and(|t| t < sea));
+                let lowest_around = around
+                    .iter()
+                    .map(|t| t.unwrap_or(i32::MIN))
+                    .min()
+                    .unwrap_or(top);
+                column.clear();
+                caves.carve_column(x, z, top, lowest_around, amounts, wet, |y, fill| {
+                    if y >= top - depth {
+                        column.push((y, fill));
+                    }
+                });
+                // Join blocks next to each other with the same fill into runs. A block
+                // carved twice (a cave inside a chasm) counts once.
+                column.sort_by_key(|c| c.0);
+                column.dedup_by_key(|c| c.0);
+                let index = j * w + i;
+                for &(y, fill) in &column {
+                    match runs.last_mut() {
+                        Some(last) if last.0 == index && last.3 == fill && last.2 + 1 == y => {
+                            last.2 = y
+                        }
+                        _ => runs.push((index, y, y, fill)),
+                    }
+                }
+            }
+        }
+        Ok(runs)
+    }
 }
 
 #[cfg(test)]
@@ -220,5 +297,26 @@ mod tests {
     fn snow_line_matches_export() {
         let p = Project::new(Settings::default());
         assert_eq!(p.snow_line(), 62 + (140 - 62) * 3 / 4);
+    }
+
+    #[test]
+    fn cave_runs_match_what_the_export_carves() {
+        let mut settings = Settings::default();
+        settings.caves.everywhere = [0, 0, 255, 0];
+        let mut p = Project::flat(settings, 96, 96, 90.0).unwrap();
+        let runs = p.cave_runs(-48, -48, 96, 96, 64).unwrap();
+        assert!(!runs.is_empty(), "chasms show");
+        let world = p.to_world().unwrap().0;
+        for &(i, lo, hi, fill) in &runs {
+            assert!(lo <= hi && hi <= 90 && lo >= 90 - 64);
+            assert_eq!(fill, Fill::Air);
+            let (x, z) = (-48 + (i % 96) as i32, -48 + (i / 96) as i32);
+            for y in lo..=hi {
+                assert_eq!(world.get(x, y, z), 0, "hollow at {x} {y} {z}");
+            }
+        }
+        // No caves painted: nothing to show.
+        let mut plain = Project::flat(Settings::default(), 32, 32, 90.0).unwrap();
+        assert!(plain.cave_runs(-16, -16, 32, 32, 64).unwrap().is_empty());
     }
 }

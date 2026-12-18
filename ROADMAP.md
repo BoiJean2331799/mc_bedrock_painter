@@ -96,8 +96,9 @@ Ideas suggested while building, worked on after the phases above.
   it shows blocks. Bedrock only makes its own caves in chunks it generates, so a painted world
   has none today. Fits with task 35 (cave and overhang volume layers), which sculpts caves by
   hand. (Suggested Dec 17, 2026) **Done with task 35:** Caves, Caverns, Chasms and Overhangs
-  layers, cave settings, lava, under-the-whole-map amounts. Water in caves and showing caves in
-  the 3D view are still to do.
+  layers, cave settings, lava, under-the-whole-map amounts. **Done Dec 18, 2026:** water in caves
+  (Cave settings: water at or below a height, above the lava and lower than the ground around
+  it) and caves cut out of the 3D view's blocks, with their water and lava.
 - **Done Dec 18, 2026.** Density control and scattered objects: a Density setting for the Trees tool (and any layer
   painted the same way), so a stroke paints up to the amount you pick (sparse woods, thick
   forest) instead of always building up to full, and a higher top end for jungles. Plus a

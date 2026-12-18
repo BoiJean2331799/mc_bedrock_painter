@@ -436,6 +436,39 @@ fn surface(
     })
 }
 
+/// Caves for the 3D view's blocks: runs of hollow blocks in the `w` x `h` area, down to
+/// 64 blocks under each column's top. 10 bytes each, little-endian: the column's index in
+/// row order (32-bit), the lowest and highest y (16-bit each), the fill (0 air, 1 water,
+/// 2 lava) and 0.
+#[tauri::command(async)]
+fn cave_runs(
+    state: State<'_, Shared>,
+    x0: i32,
+    z0: i32,
+    w: usize,
+    h: usize,
+) -> Result<Response, String> {
+    if w * h > 512 * 512 {
+        return Err("too many columns asked for at once".into());
+    }
+    with_project(&state, |p| {
+        let runs = p.cave_runs(x0, z0, w, h, 64).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(runs.len() * 10);
+        for (i, lo, hi, fill) in runs {
+            out.extend_from_slice(&(i as u32).to_le_bytes());
+            out.extend_from_slice(&(lo as i16).to_le_bytes());
+            out.extend_from_slice(&(hi as i16).to_le_bytes());
+            let code = match fill {
+                terrain::caves::Fill::Air => 0u8,
+                terrain::caves::Fill::Water => 1,
+                terrain::caves::Fill::Lava => 2,
+            };
+            out.extend_from_slice(&[code, 0]);
+        }
+        Ok(Response::new(out))
+    })
+}
+
 /// One entry of a paint list: its name and map colour.
 #[derive(Serialize)]
 struct Swatch {
@@ -1256,6 +1289,7 @@ struct ExportReport {
     packs: usize,
     cave_blocks: usize,
     lava_blocks: usize,
+    water_blocks: usize,
     spawn: [i32; 3],
     seconds: f32,
 }
@@ -1324,6 +1358,7 @@ async fn export_world(
             packs: report.packs,
             cave_blocks: report.cave_blocks,
             lava_blocks: report.lava_blocks,
+            water_blocks: report.water_blocks,
             spawn: [x, y, z],
             seconds: start.elapsed().as_secs_f32(),
         })
@@ -1412,6 +1447,7 @@ pub fn run() {
             height_at,
             heights,
             surface,
+            cave_runs,
             palettes,
             paint_samples,
             trees,

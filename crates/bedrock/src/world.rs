@@ -285,6 +285,8 @@ pub struct World {
     pub seed: i64,
     /// Where players appear. When unset, the middle of the world, on top of the ground.
     pub spawn: Option<(i32, i32, i32)>,
+    /// Add-on packs written into the world's own pack folders and turned on for it.
+    pub packs: Vec<crate::pack::WorldPack>,
     registry: Vec<Block>,
     ids: HashMap<String, u16>,
     chunks: BTreeMap<(i32, i32), Chunk>,
@@ -300,6 +302,7 @@ impl World {
             game_mode: GameMode::Creative,
             seed: 0,
             spawn: None,
+            packs: Vec::new(),
             registry: vec![air],
             ids,
             chunks: BTreeMap::new(),
@@ -643,6 +646,47 @@ impl World {
             level_dat::to_file_bytes(&self.settings()),
         )?;
         fs::write(dir.join("levelname.txt"), self.name.as_bytes())?;
+        self.write_packs(dir)?;
+        Ok(())
+    }
+
+    /// Writes the add-on packs and the files that turn them on. Two packs that would get
+    /// the same folder name get a number after it.
+    fn write_packs(&self, dir: &Path) -> Result<(), SaveError> {
+        use crate::pack::{PackKind, folder_name, list_json, safe_path};
+        for kind in [PackKind::Behavior, PackKind::Resource] {
+            let packs: Vec<&crate::pack::WorldPack> =
+                self.packs.iter().filter(|p| p.kind == kind).collect();
+            if packs.is_empty() {
+                continue;
+            }
+            let mut used = std::collections::HashSet::new();
+            for pack in &packs {
+                let base = folder_name(&format!(
+                    "{}_{}",
+                    pack.uuid.split('-').next().unwrap_or("pack"),
+                    pack.version.map(|v| v.to_string()).join("_")
+                ));
+                let mut name = base.clone();
+                let mut n = 2;
+                while !used.insert(name.clone()) {
+                    name = format!("{base}_{n}");
+                    n += 1;
+                }
+                let root = dir.join(kind.folder()).join(&name);
+                for (path, bytes) in &pack.files {
+                    let Some(path) = safe_path(path) else {
+                        continue;
+                    };
+                    let target = root.join(&path);
+                    if let Some(parent) = target.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(target, bytes)?;
+                }
+            }
+            fs::write(dir.join(kind.list_file()), list_json(&packs))?;
+        }
         Ok(())
     }
 

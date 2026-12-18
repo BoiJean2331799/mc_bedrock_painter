@@ -119,6 +119,18 @@ export interface Palettes {
   features: (Swatch & { id: number })[];
   /** Ground codes from `surface` at or above this are painted ground types. */
   painted_code: number;
+  /** How many ground types at the end of `terrains` come from add-ons. */
+  addon_terrains: number;
+}
+
+export interface PackInfo {
+  name: string;
+  description: string;
+  kind: "behavior" | "resource";
+  version: string;
+  /** Custom blocks the pack defines. */
+  blocks: number;
+  bytes: number;
 }
 
 export interface ExportReport {
@@ -131,6 +143,7 @@ export interface ExportReport {
   trees: number;
   plants: number;
   structures: number;
+  packs: number;
   spawn: [number, number, number];
   seconds: number;
 }
@@ -225,6 +238,10 @@ export const api = {
     invoke<ArrayBuffer>("structure_top", { name, turn, mirror }),
   structureBlocks: (x0: number, z0: number, w: number, h: number) =>
     invoke<ArrayBuffer>("structure_blocks", { x0, z0, w, h }),
+  packs: () => invoke<PackInfo[]>("packs"),
+  /** Adds an add-on and returns the names of its packs. */
+  addAddon: (path: string) => invoke<string[]>("add_addon", { path }),
+  removePack: (index: number) => invoke<Info>("remove_pack", { index }),
   exportWorld: (path: string, folder: boolean) => invoke<ExportReport>("export_world", { path, folder }),
 };
 

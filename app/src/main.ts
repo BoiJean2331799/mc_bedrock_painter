@@ -12,6 +12,7 @@ import {
   type Ground,
   type Info,
   type Mode,
+  type PackInfo,
   type PaintDab,
   type Palettes,
   type PaintTool,
@@ -117,7 +118,15 @@ function showSwatches() {
   box.replaceChildren();
   if (!isPaint(tool)) return;
   const t = tool;
-  for (const s of swatchList(t)) {
+  const list = swatchList(t);
+  const firstAddon = t === "ground" && palettes ? list.length - palettes.addon_terrains : -1;
+  for (const [i, s] of list.entries()) {
+    if (i === firstAddon) {
+      const head = document.createElement("p");
+      head.className = "swatch-head";
+      head.textContent = "From your add-ons";
+      box.append(head);
+    }
     const b = document.createElement("button");
     b.type = "button";
     b.classList.toggle("active", s.value === choice[t]);
@@ -138,11 +147,15 @@ function updateBiomeView() {
 }
 showBiomes.addEventListener("change", updateBiomeView);
 
-void api.palettes().then((p) => {
-  palettes = p;
-  view3d?.setPalettes(p);
+/** Gets the paint lists again: add-ons add ground types, and colour blocks in structures. */
+async function reloadPalettes() {
+  palettes = await api.palettes();
+  const count = palettes.terrains.length;
+  if (choice.ground > count) choice.ground = 8;
+  view3d?.setPalettes(palettes);
   showSwatches();
-});
+}
+void reloadPalettes();
 let tool: Tool = "raise";
 const radiusInput = $<HTMLInputElement>("radius");
 const strengthInput = $<HTMLInputElement>("strength");
@@ -383,6 +396,8 @@ function loaded(next: Info) {
   layer.forget();
   map.fit();
   void reloadStructures();
+  void reloadAddons();
+  void reloadPalettes();
 }
 
 // ---- New project ----
@@ -572,6 +587,9 @@ exportForm.addEventListener("submit", async (e) => {
         : "") +
       (report.structures
         ? `${report.structures.toLocaleString()} structure${report.structures === 1 ? "" : "s"} placed.\n`
+        : "") +
+      (report.packs
+        ? `${report.packs} add-on pack${report.packs === 1 ? "" : "s"} attached.\n`
         : "") +
       `You'll start at ${x} ${y} ${z}.`,
     { title: "World exported", kind: "info" },
@@ -961,6 +979,100 @@ $("remove-structure").addEventListener("click", async () => {
     layer.forget(s.name);
     pickedName = null;
     await reloadStructures();
+  } catch (e) {
+    say(errorText(e));
+  }
+});
+
+// ---- Add-ons ----
+
+let addonList: PackInfo[] = [];
+let pickedAddon: number | null = null;
+
+function sizeOf(bytes: number) {
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function showAddons() {
+  const box = $("addon-list");
+  box.replaceChildren();
+  $<HTMLButtonElement>("add-addon").disabled = !info;
+  if (!addonList.length) {
+    const note = document.createElement("p");
+    note.className = "empty-note";
+    note.textContent = info
+      ? "No add-ons yet. Added ones go into every world you export."
+      : "Open a project to add one.";
+    box.append(note);
+  }
+  for (const [i, a] of addonList.entries()) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.classList.toggle("active", i === pickedAddon);
+    b.title = a.description;
+    const name = document.createElement("span");
+    name.textContent = a.name;
+    const small = document.createElement("small");
+    const kind = a.kind === "behavior" ? "Behavior pack" : "Resource pack";
+    const blocks = a.blocks ? `, ${a.blocks} block${a.blocks === 1 ? "" : "s"}` : "";
+    small.textContent = `${kind} ${a.version}${blocks}, ${sizeOf(a.bytes)}`;
+    b.append(name, small);
+    b.addEventListener("click", () => {
+      pickedAddon = i;
+      showAddons();
+    });
+    box.append(b);
+  }
+  $("remove-addon").hidden = pickedAddon === null;
+}
+
+async function reloadAddons() {
+  addonList = info ? await api.packs() : [];
+  if (pickedAddon !== null && pickedAddon >= addonList.length) pickedAddon = null;
+  showAddons();
+}
+
+/** After add-ons change: new ground types, and new colours on the map and in 3D. */
+async function addonsChanged() {
+  await reloadAddons();
+  await reloadPalettes();
+  layer.forget();
+  map.invalidateAll();
+  view3d?.structuresChanged();
+}
+
+showAddons();
+
+$("add-addon").addEventListener("click", async () => {
+  if (!info || busy) return;
+  const path = await open({
+    title: "Add an add-on",
+    filters: [{ name: "Minecraft add-on", extensions: ["mcaddon", "mcpack", "zip"] }],
+  });
+  if (typeof path !== "string") return;
+  const names = await withBusy("Reading the add-on…", () => api.addAddon(path));
+  if (!names) return;
+  update(await api.info());
+  await addonsChanged();
+  const blocks = palettes?.addon_terrains ?? 0;
+  say(
+    `Added ${names.join(" and ")}.` +
+      (blocks ? ` Its blocks are at the end of the Ground list.` : ""),
+  );
+});
+
+$("remove-addon").addEventListener("click", async () => {
+  if (pickedAddon === null || busy) return;
+  const a = addonList[pickedAddon];
+  const yes = await ask(
+    `Remove ${a.name} from this project? Worlds you export won't have it any more. Ground painted with its blocks stays painted and comes back if you add it again. Your add-on file stays where it is.`,
+    { title: "Remove add-on", kind: "warning" },
+  );
+  if (!yes) return;
+  try {
+    update(await api.removePack(pickedAddon));
+    pickedAddon = null;
+    await addonsChanged();
   } catch (e) {
     say(errorText(e));
   }

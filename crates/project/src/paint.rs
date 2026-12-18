@@ -1,7 +1,7 @@
 //! Painting layers: ground types, biomes, trees and plants. Each is a tile layer with one
 //! byte per column, named after what it holds (see [`terrain::paint`] for the values).
 
-use terrain::paint::{BIOMES, Feature, TERRAINS};
+use terrain::paint::{BIOMES, Feature};
 
 use crate::tile::split;
 use crate::{LayerId, Project, Result, Shape};
@@ -14,7 +14,8 @@ pub const BIOME_LAYER: &str = "Biome";
 /// What a paint brush puts down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paint {
-    /// A ground type, 1-based into [`TERRAINS`].
+    /// A ground type, 1-based into [`terrain::paint::TERRAINS`] and then the project's add-on ground
+    /// types ([`Project::ground_types`]).
     Terrain(u8),
     /// A biome, 1-based into [`BIOMES`].
     Biome(u8),
@@ -31,9 +32,10 @@ impl Paint {
         }
     }
 
-    fn check(self) -> Result<()> {
+    /// `ground_types` counts the built-in ground types and those from add-ons.
+    fn check(self, ground_types: usize) -> Result<()> {
         let ok = match self {
-            Paint::Terrain(v) => (1..=TERRAINS.len()).contains(&(v as usize)),
+            Paint::Terrain(v) => (1..=ground_types).contains(&(v as usize)),
             Paint::Biome(v) => (1..=BIOMES.len()).contains(&(v as usize)),
             Paint::Feature(_) => true,
         };
@@ -77,7 +79,7 @@ impl Project {
         dab: &PaintDab,
         shape: &Shape,
     ) -> Result<Vec<(i32, i32)>> {
-        dab.paint.check()?;
+        dab.paint.check(self.ground_type_count())?;
         let name = dab.paint.layer_name();
         let id = match self.layer_id(name) {
             Some(id) => id,

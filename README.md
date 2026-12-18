@@ -67,12 +67,19 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    Trees keep out of the way, and the 3D view shows the blocks. Chests keep what is in them,
    and old blocks such as `log` and `planks` keep the version they were saved with, so the
    game updates them itself.
-5. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
-6. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
+5. **Add-ons** puts your own behavior and resource packs into the world. **Add…** reads a
+   `.mcaddon`, `.mcpack` or `.zip` (packs inside packs too) and keeps a copy in the project,
+   so every world you export has them turned on, ready to play. Custom blocks from a behavior
+   pack show up at the end of the **Ground** list, coloured from their top texture, and paint
+   the top block (the soil under it stays as the ground rules make it). Adding a newer
+   version of a pack replaces the old one. **Remove** takes a pack out; ground painted with
+   its blocks stays painted and comes back if you add it again.
+6. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
+7. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
    move and zoom, and changes while you paint. Drag in it to turn, right-drag to move, scroll
    to zoom. It shows painted ground and trees too. **Blocks near the middle** shows the
    128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures).
-7. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
+8. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
    folder for a server, with the world name, game mode, sea level and snow line.
 
 | Keys | |
@@ -204,6 +211,9 @@ layer (layers will choose materials and plants later). A column can also be empt
 4. Start the server and join.
 
 On a Windows PC with Minecraft installed, double-clicking a `.mcworld` imports it into the game.
+Add-ons go with the world: they are inside it, in `behavior_packs` and `resource_packs`, so the
+server loads them from the world folder. A pack that needs experiments turned on still needs
+them, as it would without the app.
 
 ## Layout
 

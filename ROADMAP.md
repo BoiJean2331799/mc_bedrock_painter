@@ -51,8 +51,8 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 30. [x] Placement with ground snapping and flattening
 
 ## Phase 9: Your add-on
-31. [ ] Custom blocks from a behavior pack
-32. [ ] Attach behavior and resource packs to the world
+31. [x] Custom blocks from a behavior pack
+32. [x] Attach behavior and resource packs to the world
 33. [ ] (you) Test the RPG world with the spell add-on
 
 ## Phase 10: Big maps and polish

@@ -345,7 +345,7 @@ fn surface(
 /// One entry of a paint list: its name and map colour.
 #[derive(Serialize)]
 struct Swatch {
-    name: &'static str,
+    name: String,
     colour: [u8; 3],
 }
 
@@ -358,6 +358,8 @@ struct Palettes {
     features: Vec<FeatureSwatch>,
     /// Ground codes from the `surface` command at or above this are painted ground types.
     painted_code: u8,
+    /// How many of the ground types at the end of `terrains` come from add-ons.
+    addon_terrains: usize,
 }
 
 #[derive(Serialize)]
@@ -367,20 +369,37 @@ struct FeatureSwatch {
     colour: [u8; 3],
 }
 
+/// The paint lists. Ground types from the open project's add-ons come after the built-in
+/// ones, so they are painted by the numbers that follow.
 #[tauri::command]
-fn palettes() -> Palettes {
+fn palettes(state: State<'_, Shared>) -> Palettes {
+    let mut terrains: Vec<Swatch> = TERRAINS
+        .iter()
+        .map(|t| Swatch {
+            name: t.name.to_string(),
+            colour: t.colour,
+        })
+        .collect();
+    let extra = lock(&state)
+        .project
+        .as_ref()
+        .map(|p| p.ground_types())
+        .unwrap_or_default();
+    let addon_terrains = extra.len();
+    terrains.extend(extra.into_iter().map(|g| Swatch {
+        name: if g.present {
+            g.name
+        } else {
+            format!("{} (add-on removed)", g.name)
+        },
+        colour: g.colour,
+    }));
     Palettes {
-        terrains: TERRAINS
-            .iter()
-            .map(|t| Swatch {
-                name: t.name,
-                colour: t.colour,
-            })
-            .collect(),
+        terrains,
         biomes: BIOMES
             .iter()
             .map(|b| Swatch {
-                name: b.name,
+                name: b.name.to_string(),
                 colour: b.colour,
             })
             .collect(),
@@ -393,7 +412,39 @@ fn palettes() -> Palettes {
             })
             .collect(),
         painted_code: project::preview::PAINTED,
+        addon_terrains,
     }
+}
+
+/// The add-on packs kept in the project.
+#[tauri::command]
+fn packs(state: State<'_, Shared>) -> Result<Vec<project::addons::PackInfo>, String> {
+    with_project(&state, |p| Ok(p.packs()))
+}
+
+/// Adds an add-on (.mcaddon, .mcpack, .zip or a pack folder) to the project. Returns the
+/// names of the packs it held.
+#[tauri::command]
+async fn add_addon(state: State<'_, Shared>, path: String) -> Result<Vec<String>, String> {
+    let state = state.inner().clone();
+    background(move || {
+        // Read the file before taking the lock, so the window stays responsive.
+        let packs =
+            project::addons::read_addon(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
+        let mut session = lock(&state);
+        let p = session.project.as_mut().ok_or("no project is open")?;
+        p.add_packs(packs).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Takes a pack out of the project. Ground painted with its blocks stays painted.
+#[tauri::command]
+fn remove_pack(state: State<'_, Shared>, index: usize) -> Result<Info, String> {
+    let mut session = lock(&state);
+    let p = session.project.as_mut().ok_or("no project is open")?;
+    p.remove_pack(index).map_err(|e| e.to_string())?;
+    Ok(info_of(p))
 }
 
 #[derive(Deserialize)]
@@ -926,7 +977,7 @@ fn structure_blocks(
             .map_err(|e| e.to_string())?;
         let mut out = Vec::with_capacity(blocks.len().min(MAX_STRUCTURE_BLOCKS) * 16);
         for (x, y, z, block) in blocks.into_iter().take(MAX_STRUCTURE_BLOCKS) {
-            let (rgb, clear) = project::colours::block_colour(&block);
+            let (rgb, clear) = p.block_colour(&block);
             out.extend_from_slice(&x.to_le_bytes());
             out.extend_from_slice(&y.to_le_bytes());
             out.extend_from_slice(&z.to_le_bytes());
@@ -1044,6 +1095,7 @@ struct ExportReport {
     trees: usize,
     plants: usize,
     structures: usize,
+    packs: usize,
     spawn: [i32; 3],
     seconds: f32,
 }
@@ -1081,6 +1133,7 @@ async fn export_world(
             trees: report.trees,
             plants: report.plants,
             structures: report.structures,
+            packs: report.packs,
             spawn: [x, y, z],
             seconds: start.elapsed().as_secs_f32(),
         })
@@ -1158,6 +1211,9 @@ pub fn run() {
             remove_placement,
             structure_top,
             structure_blocks,
+            packs,
+            add_addon,
+            remove_pack,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bedrock Painter");

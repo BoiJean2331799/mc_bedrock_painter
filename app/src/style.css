@@ -189,3 +189,4 @@ code { font-size: 12px; }
 #structure-panel[hidden], #brush-settings[hidden] { display: none; }
 #structure-sink { width: 64px; }
 #structure-panel .brush-actions button { white-space: nowrap; padding-inline: 4px; }
+.swatch-head { margin: 6px 0 2px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }

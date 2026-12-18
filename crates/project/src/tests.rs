@@ -301,3 +301,71 @@ fn fractional_heights_export_the_same_as_a_direct_import() {
         }
     }
 }
+
+#[test]
+fn add_ons_are_kept_painted_and_attached() {
+    let path = temp("addons");
+    let manifest = |name: &str, uuid: &str, kind: &str| {
+        format!(
+            r#"{{"format_version":2,"header":{{"name":"{name}","uuid":"{uuid}","version":[1,0,0]}},
+            "modules":[{{"type":"{kind}","uuid":"m-{uuid}","version":[1,0,0]}}]}}"#
+        )
+    };
+    let files = vec![
+        (
+            "bp/manifest.json".to_string(),
+            manifest("Spells", "bbbb-1", "data").into_bytes(),
+        ),
+        (
+            "bp/blocks/table.json".to_string(),
+            br##"{"minecraft:block":{"description":{"identifier":"spell:table"},
+            "components":{"minecraft:map_color":"#4e2870"}}}"##
+                .to_vec(),
+        ),
+        (
+            "rp/manifest.json".to_string(),
+            manifest("Spell art", "rrrr-1", "resources").into_bytes(),
+        ),
+    ];
+    let mut p = Project::new(Settings::default());
+    let names = p.add_packs(addons::split_packs(files).unwrap()).unwrap();
+    assert_eq!(names, vec!["Spells", "Spell art"]);
+    assert_eq!(p.ground_type_count(), terrain::paint::TERRAINS.len() + 1);
+    let table = (terrain::paint::TERRAINS.len() + 1) as u8;
+    assert_eq!(p.ground_colour(table), Some([0x4e, 0x28, 0x70]));
+
+    let ground = p.add_layer(paint::TERRAIN_LAYER);
+    for x in 0..16 {
+        for z in 0..16 {
+            p.set_height(x, z, Some(70.0)).unwrap();
+            p.set_layer(x, z, ground, table).unwrap();
+        }
+    }
+    p.save(&path).unwrap();
+
+    let mut back = Project::open(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(back.packs().len(), 2);
+    assert_eq!(back.ground_types()[0].name, "Table");
+    let (world, report) = back.to_world().unwrap();
+    assert_eq!(report.packs, 2);
+    assert_eq!(world.packs.len(), 2);
+    let dir = std::env::temp_dir().join(format!("bpaint-addon-world-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    world.save_folder(&dir).unwrap();
+    let list = fs::read_to_string(dir.join("world_behavior_packs.json")).unwrap();
+    assert!(list.contains("bbbb-1"), "{list}");
+    assert!(
+        dir.join("behavior_packs/bbbb_1_0_0/blocks/table.json")
+            .exists()
+    );
+    assert!(dir.join("resource_packs/rrrr_1_0_0/manifest.json").exists());
+    let found = bedrock::world::inspect(&dir).unwrap();
+    assert!(format!("{found:?}").contains("spell:table"), "{found:?}");
+    fs::remove_dir_all(&dir).unwrap();
+
+    // With the add-on taken out, the painted ground still exports, as a bare name.
+    back.remove_pack(0).unwrap();
+    assert!(!back.ground_types()[0].present);
+    assert_eq!(back.to_world().unwrap().0.packs.len(), 1);
+}

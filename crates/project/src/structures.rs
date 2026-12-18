@@ -441,7 +441,7 @@ impl Project {
                 let Some((y, block)) = top else {
                     continue;
                 };
-                let (rgb, _) = crate::colours::block_colour(block);
+                let (rgb, _) = self.block_colour(block);
                 // Higher blocks a little lighter, so roofs and walls read apart.
                 let lift = 0.75 + 0.25 * (y + 1) as f32 / sy as f32;
                 let i = ((z * sx + x) * 4) as usize;

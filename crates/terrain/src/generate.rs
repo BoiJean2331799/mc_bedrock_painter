@@ -2,7 +2,7 @@
 //! lands on x = 0, z = 0. Chunks are built on every core at once.
 
 use bedrock::world::{MAX_Y, MIN_Y, biomes};
-use bedrock::{Chunk, GameMode, World};
+use bedrock::{Block, Chunk, GameMode, World};
 use rayon::prelude::*;
 
 use crate::heightmap::Heightmap;
@@ -127,6 +127,8 @@ pub struct Report {
     /// writes them; the terrain itself places none.
     pub structures: usize,
     pub structure_blocks: usize,
+    /// Add-on packs written into the world. Set by the caller, like `structures`.
+    pub packs: usize,
 }
 
 impl Report {
@@ -177,6 +179,9 @@ pub struct Grid {
     pub biome: Vec<u8>,
     /// How thickly each tree kind or plants grow, 0 to 255 per column.
     pub features: Vec<(Feature, Vec<u8>)>,
+    /// Top blocks of ground types beyond [`TERRAINS`], such as add-on blocks: painted value
+    /// `TERRAINS.len() + 1 + i` puts `custom_tops[i]` on top and leaves the soil under it.
+    pub custom_tops: Vec<Block>,
 }
 
 impl Grid {
@@ -271,6 +276,7 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
         .flat_map(|cz| chunk_range(x0, w).map(move |cx| (cx, cz)))
         .collect();
     let painted = paint::Blocks::register(&mut world);
+    let custom: Vec<u16> = grid.custom_tops.iter().map(|b| world.id(b)).collect();
     let terrain_at = |px: i32, pz: i32| Grid::value(&grid.terrain, grid.index(px, pz));
     let trees: Vec<&(Feature, Vec<u8>)> = grid
         .features
@@ -320,6 +326,12 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
                         chunk.set(lx as usize, top, lz as usize, top_id);
                         report.painted += 1;
                         grassy[(lx + lz * 16) as usize] = dry && TERRAINS[kind].plants;
+                    } else if let Some(&top_id) = (t as usize)
+                        .checked_sub(1 + TERRAINS.len())
+                        .and_then(|i| custom.get(i))
+                    {
+                        chunk.set(lx as usize, top, lz as usize, top_id);
+                        report.painted += 1;
                     } else {
                         grassy[(lx + lz * 16) as usize] = ground == Ground::Grass;
                     }

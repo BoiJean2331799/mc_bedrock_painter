@@ -10,7 +10,10 @@
 //!   the structures; tiles load the first time they are read, so large maps open at once.
 //! - Imported `.mcstructure` files are kept as `structures/N.mcstructure`, and where they
 //!   stand on the map is in `project.json` (see [`structures`]).
+//! - Add-on packs are kept whole under `addons/N/`, and written into every exported world
+//!   (see [`addons`]).
 
+pub mod addons;
 pub mod brush;
 pub mod colours;
 pub mod erode;
@@ -43,8 +46,8 @@ pub use tile::{LayerId, TILE, Tile};
 pub const FORMAT: &str = "mc_bedrock_painter project";
 /// The project file version this code writes. Older versions are upgraded when opened;
 /// newer ones are refused, so an old copy of the app never damages a newer project.
-/// Version 2 added structures.
-pub const VERSION: u32 = 2;
+/// Version 2 added structures, version 3 add-ons.
+pub const VERSION: u32 = 3;
 
 /// Undo history keeps tile copies up to this many bytes, dropping the oldest steps.
 pub const DEFAULT_UNDO_BUDGET: usize = 512 * 1024 * 1024;
@@ -147,10 +150,18 @@ struct Header {
     structures: Vec<String>,
     #[serde(default)]
     placements: Vec<Placement>,
+    /// Pack names; the Nth pack's files are under `addons/N/`.
+    #[serde(default)]
+    addons: Vec<String>,
+    /// Add-on blocks that can be painted as ground: painted value
+    /// `TERRAINS.len() + 1 + i` is `ground_blocks[i]`. Entries are never removed, so
+    /// painted ground keeps its meaning when an add-on is taken out and put back.
+    #[serde(default)]
+    ground_blocks: Vec<String>,
 }
 
-/// Upgrades a header read from an older project file. Version 1 had no structures, which
-/// reads as an empty list, so it needs no change.
+/// Upgrades a header read from an older project file. Version 1 had no structures and
+/// version 2 no add-ons, which read as empty lists, so they need no change.
 fn upgrade(header: Header) -> Result<Header> {
     if header.format != FORMAT {
         return Err(Error::Format(
@@ -228,6 +239,10 @@ pub struct Project {
     history: History,
     structures: Vec<structures::Stored>,
     placements: Vec<Placement>,
+    addons: Vec<addons::Pack>,
+    ground_blocks: Vec<String>,
+    /// The blocks `addons` add, worked out again whenever they change.
+    custom: Vec<addons::CustomBlock>,
 }
 
 impl Project {
@@ -245,6 +260,9 @@ impl Project {
             },
             structures: Vec::new(),
             placements: Vec::new(),
+            addons: Vec::new(),
+            ground_blocks: Vec::new(),
+            custom: Vec::new(),
         }
     }
 
@@ -554,6 +572,8 @@ impl Project {
             tiles: keys.iter().map(|&(x, z)| [x, z]).collect(),
             structures: self.structures.iter().map(|s| s.name.clone()).collect(),
             placements: self.placements.clone(),
+            addons: self.addons.iter().map(|a| a.name.clone()).collect(),
+            ground_blocks: self.ground_blocks.clone(),
         };
         let temp = path.with_extension("bpaint-saving");
         {
@@ -567,6 +587,12 @@ impl Project {
             for (i, s) in self.structures.iter().enumerate() {
                 zip.start_file(format!("structures/{i}.mcstructure"), options)?;
                 zip.write_all(&s.bytes)?;
+            }
+            for (i, pack) in self.addons.iter().enumerate() {
+                for (path, bytes) in &pack.files {
+                    zip.start_file(format!("addons/{i}/{path}"), options)?;
+                    zip.write_all(bytes)?;
+                }
             }
             for key in &keys {
                 match self.tiles.get(key) {
@@ -630,6 +656,27 @@ impl Project {
                 .read_to_end(&mut bytes)?;
             structures.push(structures::Stored::new(name.clone(), bytes)?);
         }
+        let mut packs = Vec::with_capacity(header.addons.len());
+        for (i, name) in header.addons.iter().enumerate() {
+            let prefix = format!("addons/{i}/");
+            let paths: Vec<String> = names
+                .iter()
+                .filter(|n| n.starts_with(&prefix) && !n.ends_with('/'))
+                .cloned()
+                .collect();
+            let mut files = Vec::with_capacity(paths.len());
+            for path in paths {
+                let mut bytes = Vec::new();
+                archive.by_name(&path)?.read_to_end(&mut bytes)?;
+                files.push((path[prefix.len()..].to_string(), bytes));
+            }
+            let mut pack = addons::Pack::from_files(files).map_err(|e| {
+                Error::Format(format!("the project's add-on {name} can't be read: {e}"))
+            })?;
+            pack.name = name.clone();
+            packs.push(pack);
+        }
+        let custom = addons::custom_blocks(&packs);
         Ok(Project {
             settings: header.settings,
             layers: header.layers,
@@ -643,6 +690,13 @@ impl Project {
             },
             structures,
             placements: header.placements,
+            addons: packs,
+            ground_blocks: header
+                .ground_blocks
+                .into_iter()
+                .take(addons::MAX_ADDON_GROUND)
+                .collect(),
+            custom,
         })
     }
 
@@ -704,6 +758,9 @@ impl Project {
             terrain: terrain.map(|(_, v)| v).unwrap_or_default(),
             biome: biome.map(|(_, v)| v).unwrap_or_default(),
             features: features.into_iter().map(|(f, (_, v))| (f, v)).collect(),
+            custom_tops: (0..self.ground_blocks.len())
+                .map(|i| self.ground_block(i))
+                .collect(),
         };
         self.clear_under_structures(&mut grid);
         Ok(grid)
@@ -715,6 +772,12 @@ impl Project {
         let (mut world, mut report) =
             terrain::generate_grid(&grid, &self.export_settings()).map_err(Error::Format)?;
         (report.structures, report.structure_blocks) = self.stamp_structures(&mut world, &grid);
+        world.packs = self
+            .addons
+            .iter()
+            .map(addons::Pack::to_world_pack)
+            .collect();
+        report.packs = world.packs.len();
         Ok((world, report))
     }
 }

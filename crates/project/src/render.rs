@@ -2,7 +2,7 @@
 //! lit from the north-west, so slopes stand out. Water is blue, darker where deeper; land
 //! goes from sand through green and brown to grey rock and white snow.
 
-use terrain::paint::{BIOMES, Feature, TERRAINS};
+use terrain::paint::{BIOMES, Feature};
 
 use crate::paint::{BIOME_LAYER, TERRAIN_LAYER};
 use crate::tile::{TILE, split};
@@ -177,9 +177,9 @@ impl Project {
                 };
                 let j = pz * size + px;
                 let mut c = colour(h, sea, snow);
-                let painted = terrain.as_ref().map_or(0, |t| t[j]) as usize;
-                if let Some(t) = painted.checked_sub(1).and_then(|i| TERRAINS.get(i)) {
-                    let own = t.colour.map(f32::from);
+                let painted = terrain.as_ref().map_or(0, |t| t[j]);
+                if let Some(own) = self.ground_colour(painted) {
+                    let own = own.map(f32::from);
                     // Under water the painted ground shows through the water's colour.
                     c = if h < sea { lerp(c, own, 0.35) } else { own };
                 }

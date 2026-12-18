@@ -550,8 +550,10 @@ export class View3D {
     if (p && code >= p.painted_code) {
       const i = code - p.painted_code;
       const t = p.terrains[i];
-      // Grass, podzol, mycelium, moss and snow sit on dirt, as the export builds them.
-      if (!top && [0, 3, 4, 5, 18].includes(i)) return out.setHex(GROUND_SIDE[4], THREE.SRGBColorSpace);
+      // Grass, podzol, mycelium, moss and snow sit on dirt, as the export builds them. An
+      // add-on block (after the built-in types) only takes the top, so show soil under it.
+      const builtIn = p.terrains.length - p.addon_terrains;
+      if (!top && ([0, 3, 4, 5, 18].includes(i) || i >= builtIn)) return out.setHex(GROUND_SIDE[4], THREE.SRGBColorSpace);
       if (t) return out.setRGB(t.colour[0] / 255, t.colour[1] / 255, t.colour[2] / 255, THREE.SRGBColorSpace);
     }
     return out.setHex((top ? GROUND_TOP : GROUND_SIDE)[code] ?? 0xff00ff, THREE.SRGBColorSpace);

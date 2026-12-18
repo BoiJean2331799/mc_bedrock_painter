@@ -215,13 +215,15 @@
               </div>
               <label class="slider"><span>Roughness <output id="gen-rough-out">50</output></span>
                 <input name="roughness" id="gen-rough" type="range" min="0" max="100" value="50" /></label>
+              <label class="slider"><span>Mountains <output id="gen-peaks-out">60</output></span>
+                <input name="mountains" id="gen-peaks" type="range" min="0" max="100" value="60" /></label>
             </div>
           </div>
           <div class="grid">
             <label class="field">Width (blocks) <input name="gen_width" type="number" value="1024" min="16" max="16384" /></label>
             <label class="field">Length (blocks) <input name="gen_length" type="number" value="1024" min="16" max="16384" /></label>
             <label class="field">Lowest y <input name="gen_min" type="number" value="30" /></label>
-            <label class="field">Highest y <input name="gen_max" type="number" value="180" /></label>
+            <label class="field">Highest y <input name="gen_max" type="number" value="256" /></label>
             <label class="field">Sea level <input name="gen_sea" type="number" value="62" /></label>
           </div>
           <p class="hint">Each pattern number gives other land of the same kind. Hills and ridges keep their size on any map, so a bigger map gets more of them.</p>

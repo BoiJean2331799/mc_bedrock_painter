@@ -68,7 +68,9 @@ Ideas suggested while building, worked on after the phases above.
   Export heightmap PNG from any project. (Suggested Dec 17, 2026) **Done:** five kinds of land
   (island, islands, continent, mountains, hills), pattern number, roughness, size, heights
   and sea level, with a live picture; Save as: Heightmap picture in Export world;
-  `bpaint landscape`, `project new --generate` and `project heightmap`.
+  `bpaint landscape`, `project new --generate` and `project heightmap`. Dec 18: islands now
+  fade into sea before the map's edge, and mountains reach much higher (Highest y 256 by
+  default, a Mountains setting, sharper ridges with wider valleys).
 - Structure editor and converter: the structure editor already built (open, edit and save
   .mcstructure and Java .nbt) as a second window of the app. Same Vite, TypeScript and three.js
   stack, so it can come in nearly as is; saving moves to the app's save dialog, three.js goes to

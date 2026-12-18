@@ -626,7 +626,7 @@ fn a_generated_project_holds_the_landscape_centred_on_the_middle() {
     assert_eq!(p.height(100, 0).unwrap(), None);
     assert_eq!(p.height(0, -76).unwrap(), None);
     let bad = terrain::landscape::Landscape {
-        sea_level: 200,
+        sea_level: 300,
         ..land
     };
     assert!(Project::generated(Settings::default(), &bad).is_err());

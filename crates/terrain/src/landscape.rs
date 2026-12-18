@@ -62,6 +62,9 @@ pub struct Landscape {
     pub sea_level: i32,
     /// How bumpy the ground is, 0 (smooth) to 1 (rough).
     pub roughness: f32,
+    /// How much of the land rises into mountains and how close their peaks come to
+    /// `max_y`, 0 (low hills only) to 1 (big ranges).
+    pub mountains: f32,
 }
 
 impl Default for Landscape {
@@ -72,9 +75,10 @@ impl Default for Landscape {
             width: 1024,
             length: 1024,
             min_y: 30,
-            max_y: 180,
+            max_y: 256,
             sea_level: 62,
             roughness: 0.5,
+            mountains: 0.6,
         }
     }
 }
@@ -82,7 +86,7 @@ impl Default for Landscape {
 /// Blocks across the smallest hills.
 const DETAIL: f32 = 256.0;
 /// Blocks across the biggest mountain ridges.
-const RIDGES: f32 = 900.0;
+const RIDGES: f32 = 500.0;
 
 impl Landscape {
     pub fn check(&self) -> Result<(), String> {
@@ -109,8 +113,7 @@ impl Landscape {
         let e = self.elevation(x, z);
         let sea = self.sea_level as f32;
         let y = if e >= 0.0 {
-            // Flatter lowlands, steeper peaks.
-            sea + e.min(1.0).powf(1.25) * (self.max_y as f32 - sea)
+            sea + soft_top(e) * (self.max_y as f32 - sea)
         } else {
             sea + e.max(-1.0) * (sea - self.min_y as f32)
         };
@@ -138,43 +141,79 @@ impl Landscape {
         let layers = (DETAIL.log2() - 1.0) as u32;
         let rough = 0.03 + 0.2 * self.roughness.clamp(0.0, 1.0);
         let bumps = fbm(x / DETAIL, z / DETAIL, seed ^ 0x77, layers) * rough;
-        let ridges = |size: f32| ridged(x / size, z / size, seed ^ 0x99);
+        let peaks = self.mountains.clamp(0.0, 1.0);
+        // Sharp-topped ranges: 0 in the valleys, about 1 on the highest ridges.
+        let range = |size: f32| ridged(x / size, z / size, seed ^ 0x99).powf(2.5) * 1.25;
+        // Land a little way in from the coast: low plains and hills near the sea, and
+        // mountains further in where `zone` allows them.
+        let land = |inland: f32, zone: f32| {
+            let low = inland.min(0.5) * 0.3;
+            let rise = smoothstep(0.02, 0.35, inland) * zone;
+            low + rise * (0.04 + (0.15 + 0.95 * peaks) * range(RIDGES)) + bumps * 0.5
+        };
 
         match self.kind {
             Kind::Island => {
                 let e = 0.85 - 1.2 * round + 0.8 * big(3.0, 0x11) + bumps;
+                let e = self.fade_at_edges(x, z, e);
                 if e > 0.0 {
-                    e * 0.6 + ridges(RIDGES) * e.min(0.5) * 1.3
+                    let zone = smoothstep(-0.35, 0.25, big(1.5, 0x21) + 0.5 - round);
+                    land(e, zone)
                 } else {
                     e
                 }
             }
             Kind::Islands => {
                 let e = 1.4 * big(6.0, 0x12) - 0.12 - 1.0 * (square - 0.85).max(0.0) + bumps;
+                let e = self.fade_at_edges(x, z, e);
                 if e > 0.0 {
-                    e * 0.7 + ridges(RIDGES * 0.6) * e.min(0.3) * 1.2
+                    let zone = smoothstep(-0.3, 0.3, big(4.0, 0x22));
+                    land(e * 1.3, zone * 0.8)
                 } else {
                     e * 0.6
                 }
             }
             Kind::Continent => {
                 let e = 0.35 + 1.0 * big(2.5, 0x13) - 4.5 * (square - 0.8).max(0.0) + bumps;
+                let e = self.fade_at_edges(x, z, e);
                 if e > 0.0 {
-                    e * 0.6 + ridges(RIDGES) * e.min(0.4) * 1.3
+                    let zone = smoothstep(-0.25, 0.3, big(1.8, 0x23));
+                    land(e, zone)
                 } else {
                     e
                 }
             }
             Kind::Mountains => {
-                let r = ridges(RIDGES * 0.5);
-                0.05 + 1.1 * r * r + 0.25 * big(2.0, 0x14) + bumps * 1.3
+                let r = range(RIDGES * 0.8);
+                let valleys = 0.03 + 0.12 * big(2.0, 0x14);
+                valleys + (0.3 + 0.95 * peaks) * r + bumps * 1.3
             }
             Kind::Hills => {
-                0.12 + 0.22 * big(4.0, 0x15)
+                let e = 0.12
+                    + 0.22 * big(4.0, 0x15)
                     + 0.5 * fbm(x / 300.0, z / 300.0, seed ^ 0x16, 4).abs()
-                    + bumps * 0.8
+                    + bumps * 0.8;
+                if e > 0.0 {
+                    e * (0.35 + 0.35 * peaks)
+                } else {
+                    e
+                }
             }
         }
+    }
+
+    /// Pushes land down into shallow sea over the last stretch before the map's edge, so
+    /// no island is cut off by the border and every coast ends on a beach. The stretch
+    /// wobbles a little so coasts near the edge don't run straight along it.
+    fn fade_at_edges(&self, x: f32, z: f32, e: f32) -> f32 {
+        let (w, l) = (self.width as f32, self.length as f32);
+        let margin = (w.min(l) * 0.12).clamp(8.0, 320.0);
+        let d = x.min(w - x).min(z).min(l - z).max(0.0);
+        let near = (d / margin).min(1.0);
+        let wobble =
+            0.4 * near * (1.0 - near) * 4.0 * fbm(x / margin, z / margin, self.seed ^ 0x5e, 3);
+        let t = 1.0 - smoothstep(0.0, 1.0, (near + wobble).clamp(0.0, 1.0));
+        e - t * (e + 0.2).max(0.0)
     }
 
     /// Every column's height, in row order (x first).
@@ -265,6 +304,22 @@ fn gradient(x: f32, z: f32, seed: u32) -> f32 {
     top + (bottom - top) * v
 }
 
+/// 0 below `a`, 1 above `b`, and a smooth S between them.
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Leaves heights up to 0.8 alone and bends the rest so they come close to 1 without
+/// piling up flat against it.
+fn soft_top(e: f32) -> f32 {
+    if e <= 0.8 {
+        e
+    } else {
+        0.8 + 0.2 * ((e - 0.8) / 0.2).tanh()
+    }
+}
+
 fn fade(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
@@ -305,7 +360,7 @@ mod tests {
             let l = make(kind);
             let h = l.heights();
             assert_eq!(h.len(), 512 * 384);
-            assert!(h.iter().all(|&y| (30.0..=180.0).contains(&y)), "{kind:?}");
+            assert!(h.iter().all(|&y| (30.0..=256.0).contains(&y)), "{kind:?}");
             assert_eq!(h, l.heights());
             let other = Landscape {
                 seed: 6,
@@ -334,6 +389,64 @@ mod tests {
         assert!(c > 0.55, "continent {c}");
         assert!(m > 0.8, "mountains {m}");
         assert!(h > 0.8, "hills {h}");
+    }
+
+    #[test]
+    fn islands_never_touch_the_edge_of_the_map() {
+        for kind in [Kind::Island, Kind::Islands, Kind::Continent] {
+            for seed in 1..6 {
+                let l = Landscape {
+                    kind,
+                    seed,
+                    width: 600,
+                    length: 400,
+                    ..Landscape::default()
+                };
+                let (pw, pl, h) = l.preview(150);
+                for i in 0..pw {
+                    for j in 0..pl {
+                        if i == 0 || j == 0 || i == pw - 1 || j == pl - 1 {
+                            assert!(h[j * pw + i] < 62.0, "{kind:?} seed {seed} at {i},{j}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn land_heights(l: &Landscape) -> Vec<f32> {
+        let (_, _, h) = l.preview(200);
+        let mut land: Vec<f32> = h.into_iter().filter(|&y| y > 62.0).collect();
+        land.sort_by(f32::total_cmp);
+        land
+    }
+
+    #[test]
+    fn mountains_rise_high_and_the_mountains_setting_sets_how_high() {
+        let at = |v: &[f32], q: f32| v[((v.len() - 1) as f32 * q) as usize];
+        let big = Landscape {
+            kind: Kind::Mountains,
+            width: 1024,
+            length: 1024,
+            ..Landscape::default()
+        };
+        let land = land_heights(&big);
+        assert!(at(&land, 0.5) > 100.0, "median {}", at(&land, 0.5));
+        assert!(at(&land, 0.99) > 200.0, "highest {}", at(&land, 0.99));
+        for kind in [Kind::Island, Kind::Continent, Kind::Mountains] {
+            let low = Landscape {
+                kind,
+                mountains: 0.0,
+                ..big.clone()
+            };
+            let high = Landscape {
+                kind,
+                mountains: 1.0,
+                ..big.clone()
+            };
+            let (low, high) = (land_heights(&low), land_heights(&high));
+            assert!(at(&high, 0.95) > at(&low, 0.95) + 30.0, "{kind:?}");
+        }
     }
 
     #[test]

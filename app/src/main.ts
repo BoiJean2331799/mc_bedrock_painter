@@ -470,6 +470,7 @@ function landOptions(): LandOptions {
     max_y: num(newForm, "gen_max"),
     sea_level: num(newForm, "gen_sea"),
     roughness: num(newForm, "roughness") / 100,
+    mountains: num(newForm, "mountains") / 100,
   };
 }
 
@@ -533,11 +534,14 @@ async function drawLandPreview() {
   ctx.drawImage(small, (canvas.width - dw) / 2, (canvas.height - dl) / 2, dw, dl);
 }
 
-for (const name of ["land", "seed", "roughness", "gen_width", "gen_length", "gen_min", "gen_max", "gen_sea"]) {
+for (const name of ["land", "seed", "roughness", "mountains", "gen_width", "gen_length", "gen_min", "gen_max", "gen_sea"]) {
   (newForm.elements.namedItem(name) as HTMLElement).addEventListener("input", showLandPreview);
 }
 $("gen-rough").addEventListener("input", () => {
   $("gen-rough-out").textContent = $<HTMLInputElement>("gen-rough").value;
+});
+$("gen-peaks").addEventListener("input", () => {
+  $("gen-peaks-out").textContent = $<HTMLInputElement>("gen-peaks").value;
 });
 $("gen-reroll").addEventListener("click", () => {
   (newForm.elements.namedItem("seed") as HTMLInputElement).value = String(

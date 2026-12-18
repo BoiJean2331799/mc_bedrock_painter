@@ -80,7 +80,7 @@ const USAGE: &str = "usage:
 OUTPUT: --out DIR | --mcworld FILE | --zip FILE [--zip-folder NAME]
 B (past the map edge): void | ocean | plain | normal
 K (kind of land): island | islands | continent | mountains | hills
-LAND: [--seed N] [--size WxL] [--min-y Y] [--max-y Y] [--sea-level Y] [--roughness 0-1]";
+LAND: [--seed N] [--size WxL] [--min-y Y] [--max-y Y] [--sea-level Y] [--roughness 0-1] [--mountains 0-1]";
 
 /// Reads `--beyond`, if given.
 fn beyond(args: &[String]) -> Result<Option<Beyond>, String> {
@@ -498,6 +498,7 @@ fn landscape_options(args: &[String], kind: &str) -> Result<Landscape, String> {
         max_y: number(args, "--max-y", d.max_y)?,
         sea_level: number(args, "--sea-level", d.sea_level)?,
         roughness: number(args, "--roughness", d.roughness)?,
+        mountains: number(args, "--mountains", d.mountains)?,
     };
     land.check()?;
     Ok(land)

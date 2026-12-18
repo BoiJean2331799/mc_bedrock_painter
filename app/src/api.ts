@@ -166,6 +166,8 @@ export interface LandOptions {
   sea_level: number;
   /** 0 (smooth) to 1 (rough). */
   roughness: number;
+  /** 0 (low hills) to 1 (big ranges). */
+  mountains: number;
 }
 
 export interface LandPreview {

@@ -31,9 +31,10 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 1. **New** makes a project from a heightmap picture (the same options as `bpaint import`),
    from made-up land, or a flat world. **Generate** makes up the land: one big island, many
    islands, a continent, mountains or rolling hills, with a pattern number (each gives other
-   land of the same kind), roughness, size, lowest and highest y and sea level. A small
-   picture shows the land as you change them. Hills and ridges keep their size in blocks,
-   so a bigger map gets more of them.
+   land of the same kind), roughness, how big the mountains get, size, lowest and highest y
+   and sea level. A small picture shows the land as you change them. Hills and ridges keep
+   their size in blocks, so a bigger map gets more of them. Islands and continents always
+   fade into shallow sea before the map's edge, so no coast is cut off by the border.
 2. Paint with the left mouse button. Hold it still to keep working.
    - **Raise** and **Lower** add or remove ground; **Smooth** evens out bumps;
      **Flatten** levels to the height where the stroke started; **Noise** adds rough bumps;
@@ -245,7 +246,7 @@ export leaves a `bedrock_painter.txt` in the world with a fingerprint of each ch
 players built in stay as they are, unless you painted over them.
 
 `project new --generate` takes a kind of land (island, islands, continent, mountains or
-hills) and `--seed`, `--size WxL`, `--min-y`, `--max-y`, `--sea-level` and `--roughness 0-1`;
+hills) and `--seed`, `--size WxL`, `--min-y`, `--max-y`, `--sea-level`, `--roughness 0-1` and `--mountains 0-1`;
 `landscape` saves the same land as a 16-bit heightmap instead. `project heightmap` saves a
 project's ground as a heightmap and says which y black and white stand for.
 

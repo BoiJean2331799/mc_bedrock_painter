@@ -126,3 +126,13 @@ Ideas suggested while building, worked on after the phases above.
   island in water that never ends. Other choices: empty void, a flat plain, or the game's
   normal terrain as now. Bedrock keeps this in level.dat (the flat generator and its layer
   list), so it only changes chunks the game makes later. (Suggested Dec 18, 2026)
+- Ores and underground resources, like WorldPainter's Resources layer: today everything under
+  the surface is plain stone. Fill it the way the game does: coal, copper, iron, gold,
+  redstone, lapis and diamond at the heights where the game puts them, emerald under
+  mountains, pockets of dirt, gravel, granite, diorite, andesite and tuff, and deepslate (with
+  deepslate ores) below y 0. On for the whole map by default, with a Resources setting for how
+  much of each, and a paintable layer to add more or less in one place (a rich mountain, an
+  empty plain). Other underground extras that fit with the caves already done: amethyst
+  geodes, underground water and lava pockets, and decorated caves (dripstone, lush caves with
+  moss and glow berries). Ores are placed when the world is exported, from a seed, so the
+  same project always gives the same ores. (Suggested Dec 18, 2026)

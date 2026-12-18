@@ -11,7 +11,8 @@ export type Tool =
   | "erode"
   | "ground"
   | "biome"
-  | "trees";
+  | "trees"
+  | "structure";
 /** Tools that paint a layer instead of shaping the ground. */
 export type PaintTool = "ground" | "biome" | "trees";
 
@@ -129,8 +130,50 @@ export interface ExportReport {
   snow: number;
   trees: number;
   plants: number;
+  structures: number;
   spawn: [number, number, number];
   seconds: number;
+}
+
+export type Ground = "fill" | "flatten" | "as_is";
+
+export interface StructureInfo {
+  name: string;
+  size: [number, number, number];
+  blocks: number;
+  block_entities: number;
+  entities: number;
+  placed: number;
+}
+
+/** A structure on the map. `x` and `z` are its middle; `turn` counts quarter turns clockwise. */
+export interface Placement {
+  id: number;
+  structure: string;
+  x: number;
+  z: number;
+  turn: number;
+  mirror: boolean;
+  ground: Ground;
+  sink: number;
+  clear: boolean;
+}
+
+export interface Footprint {
+  x0: number;
+  z0: number;
+  width: number;
+  depth: number;
+  height: number;
+}
+
+export type PlacementView = Placement & { footprint: Footprint };
+
+export interface PlaceResult {
+  id: number;
+  info: Info;
+  placements: PlacementView[];
+  changed: [number, number][];
 }
 
 export const api = {
@@ -171,6 +214,17 @@ export const api = {
     invoke<ArrayBuffer>("heights", { x0, z0, nx, nz, step }),
   /** 4 bytes per column: top block (i16, -32768 when empty), kind of ground, 0. */
   surface: (x0: number, z0: number, w: number, h: number) => invoke<ArrayBuffer>("surface", { x0, z0, w, h }),
+  importStructure: (path: string) => invoke<string>("import_structure", { path }),
+  structures: () => invoke<StructureInfo[]>("structures"),
+  removeStructure: (name: string) => invoke<Info>("remove_structure", { name }),
+  placements: () => invoke<PlacementView[]>("placements"),
+  placeStructure: (placement: Placement) => invoke<PlaceResult>("place_structure", { placement }),
+  updatePlacement: (placement: Placement) => invoke<PlaceResult>("update_placement", { placement }),
+  removePlacement: (id: number) => invoke<Info>("remove_placement", { id }),
+  structureTop: (name: string, turn: number, mirror: boolean) =>
+    invoke<ArrayBuffer>("structure_top", { name, turn, mirror }),
+  structureBlocks: (x0: number, z0: number, w: number, h: number) =>
+    invoke<ArrayBuffer>("structure_blocks", { x0, z0, w, h }),
   exportWorld: (path: string, folder: boolean) => invoke<ExportReport>("export_world", { path, folder }),
 };
 

@@ -48,6 +48,40 @@
           <div class="swatches" id="swatches" role="listbox" aria-label="What to paint"></div>
           <label class="check"><input type="checkbox" id="erase" /> Erase (X)</label>
         </div>
+        <h2>Structures</h2>
+        <div class="tools" id="structure-tools">
+          <button data-tool="structure" title="Place, move and turn structures (0)">Structures</button>
+        </div>
+        <div id="structure-panel" hidden>
+          <div class="swatches structure-list" id="structure-list" role="listbox" aria-label="Structures in this project"></div>
+          <div class="brush-actions">
+            <button id="import-structure" title="Add a structure saved with a structure block or /structure save">Import…</button>
+            <button id="remove-structure" title="Remove the picked structure from the project" hidden>Remove</button>
+          </div>
+          <p class="hint" id="placement-title"></p>
+          <div class="brush-actions">
+            <button id="turn-left" title="Turn left (,)">↺ Left</button>
+            <button id="turn-right" title="Turn right (.)">Right ↻</button>
+            <button id="mirror" title="Mirror east to west (M)">Mirror</button>
+          </div>
+          <label class="row-field">
+            <span>Ground</span>
+            <select id="structure-ground">
+              <option value="fill">Fill under it</option>
+              <option value="flatten">Flatten around it</option>
+              <option value="as_is">Leave as it is</option>
+            </select>
+          </label>
+          <label class="row-field" title="Blocks it sinks into the ground. Use 1 for a structure saved with a layer of its own ground under it.">
+            <span>Sink</span>
+            <input id="structure-sink" type="number" min="-64" max="64" step="1" value="0" />
+          </label>
+          <label class="check"><input type="checkbox" id="structure-clear" checked /> Air in it clears the ground</label>
+          <div class="brush-actions">
+            <button id="remove-placement" title="Take it off the map (Delete)" hidden>Take off the map</button>
+          </div>
+        </div>
+        <div id="brush-settings">
         <label class="slider">
           <span>Size <output id="radius-out">16</output></span>
           <input id="radius" type="range" min="1" max="200" value="16" />
@@ -76,12 +110,14 @@
           <span>Turn <output id="angle-out">0°</output></span>
           <input id="angle" type="range" min="0" max="345" step="15" value="0" />
         </label>
+        </div>
         <p class="hint" id="tool-hint"></p>
         <label class="check"><input type="checkbox" id="show-biomes" /> Show painted biomes on the map</label>
         <h2>Moving around</h2>
         <p class="hint">
           Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to
-          move. Press [ and ] to change the brush size, and , and . to turn it.
+          move. Press [ and ] to change the brush size, and , and . to turn it (or the
+          picked structure).
         </p>
       </aside>
 

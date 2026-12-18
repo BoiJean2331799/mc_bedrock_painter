@@ -180,3 +180,12 @@ code { font-size: 12px; }
   text-shadow: 0 0 3px rgb(255 255 255 / 0.7); pointer-events: none;
 }
 #btn-3d.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* Structures */
+.structure-list { max-height: 180px; overflow-y: auto; }
+.structure-list button { flex-direction: column; align-items: flex-start; gap: 0; }
+.structure-list small { color: var(--muted); font-size: 11px; }
+.structure-list .empty-note { color: var(--muted); font-size: 12px; padding: 6px; }
+#structure-panel[hidden], #brush-settings[hidden] { display: none; }
+#structure-sink { width: 64px; }
+#structure-panel .brush-actions button { white-space: nowrap; padding-inline: 4px; }

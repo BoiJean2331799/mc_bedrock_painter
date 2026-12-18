@@ -11,6 +11,7 @@ use rayon::prelude::*;
 use crate::block::Block;
 use crate::keys::{self, Dimension, Tag as KeyTag};
 use crate::level_dat::{self, GameMode, LevelSettings};
+use crate::nbt::{Compound, Tag as NbtTag};
 use crate::subchunk::{self, Layer};
 
 /// The Overworld's lowest and highest block.
@@ -95,6 +96,10 @@ pub struct Chunk {
     biome: Option<i32>,
     /// Biome of each column, x + z * 16, when columns differ.
     column_biomes: Option<Box<[i32; 256]>>,
+    /// The second storage layer: water inside waterlogged blocks. Most chunks have none.
+    water: BTreeMap<i8, Section>,
+    /// Block entities (chest contents, sign text), each with its x, y and z set.
+    block_entities: Vec<Compound>,
 }
 
 impl Chunk {
@@ -136,6 +141,55 @@ impl Chunk {
         }
     }
 
+    /// Sets the second-layer block at a position: water in a waterlogged block, or 0 for none.
+    pub fn set_water(&mut self, x: usize, y: i32, z: usize, id: u16) {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return;
+        }
+        let section_y = (y >> 4) as i8;
+        let index = subchunk::index(x, (y & 15) as usize, z);
+        match self.water.get_mut(&section_y) {
+            Some(section) => section.set(index, id),
+            None if id == 0 => {}
+            None => {
+                let mut section = Section::Uniform(0);
+                section.set(index, id);
+                self.water.insert(section_y, section);
+            }
+        }
+    }
+
+    /// The second-layer block at a position (0 when there is none).
+    pub fn get_water(&self, x: usize, y: i32, z: usize) -> u16 {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return 0;
+        }
+        self.water
+            .get(&((y >> 4) as i8))
+            .map_or(0, |s| s.get(subchunk::index(x, (y & 15) as usize, z)))
+    }
+
+    /// Adds a block entity, replacing any other at the same place. Its `x`, `y` and `z`
+    /// entries must hold the block's world position.
+    pub fn add_block_entity(&mut self, entity: Compound) {
+        let at = block_entity_position(&entity);
+        if at.is_some() {
+            self.block_entities
+                .retain(|e| block_entity_position(e) != at);
+        }
+        self.block_entities.push(entity);
+    }
+
+    /// Removes the block entity at a world position, if there is one.
+    pub fn remove_block_entity(&mut self, x: i32, y: i32, z: i32) {
+        self.block_entities
+            .retain(|e| block_entity_position(e) != Some((x, y, z)));
+    }
+
+    pub fn block_entities(&self) -> &[Compound] {
+        &self.block_entities
+    }
+
     /// Sets the biome of the whole chunk, every column included.
     pub fn set_biome(&mut self, biome: i32) {
         self.biome = Some(biome);
@@ -169,12 +223,24 @@ impl Chunk {
     /// Stores sections that hold one block everywhere as a single id. Call this once a
     /// chunk is built; [`World::insert_chunk`] does it for you.
     pub fn compact(&mut self) {
-        for section in self.sections.values_mut() {
-            section.compact();
+        for sections in [&mut self.sections, &mut self.water] {
+            for section in sections.values_mut() {
+                section.compact();
+            }
+            sections.retain(|_, s| !matches!(s, Section::Uniform(0)));
         }
-        self.sections
-            .retain(|_, s| !matches!(s, Section::Uniform(0)));
     }
+}
+
+/// The x, y and z entries of a block entity.
+fn block_entity_position(entity: &Compound) -> Option<(i32, i32, i32)> {
+    let get = |k: &str| {
+        entity.iter().find_map(|(n, v)| match v {
+            NbtTag::Int(i) if n == k => Some(*i),
+            _ => None,
+        })
+    };
+    Some((get("x")?, get("y")?, get("z")?))
 }
 
 /// Why a world could not be saved.
@@ -288,6 +354,53 @@ impl World {
         }
     }
 
+    /// Sets the second-layer block at a position: water inside a waterlogged block, or 0.
+    pub fn set_water(&mut self, x: i32, y: i32, z: i32, id: u16) {
+        if id == 0 && !self.chunks.contains_key(&(x >> 4, z >> 4)) {
+            return;
+        }
+        self.chunks.entry((x >> 4, z >> 4)).or_default().set_water(
+            (x & 15) as usize,
+            y,
+            (z & 15) as usize,
+            id,
+        );
+    }
+
+    /// The second-layer block at a position (0 when there is none).
+    pub fn get_water(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.chunks
+            .get(&(x >> 4, z >> 4))
+            .map_or(0, |c| c.get_water((x & 15) as usize, y, (z & 15) as usize))
+    }
+
+    /// Adds a block entity at a world position, replacing any other there. The entity's
+    /// `x`, `y` and `z` entries are set to that position.
+    pub fn add_block_entity(&mut self, x: i32, y: i32, z: i32, mut entity: Compound) {
+        entity.retain(|(k, _)| !matches!(k.as_str(), "x" | "y" | "z"));
+        entity.push(("x".into(), NbtTag::Int(x)));
+        entity.push(("y".into(), NbtTag::Int(y)));
+        entity.push(("z".into(), NbtTag::Int(z)));
+        self.chunks
+            .entry((x >> 4, z >> 4))
+            .or_default()
+            .add_block_entity(entity);
+    }
+
+    /// Removes the block entity at a world position, if there is one.
+    pub fn remove_block_entity(&mut self, x: i32, y: i32, z: i32) {
+        if let Some(c) = self.chunks.get_mut(&(x >> 4, z >> 4)) {
+            c.remove_block_entity(x, y, z);
+        }
+    }
+
+    /// Every block entity of the chunk that holds a column.
+    pub fn block_entities_near(&self, x: i32, z: i32) -> &[Compound] {
+        self.chunks
+            .get(&(x >> 4, z >> 4))
+            .map_or(&[], |c| c.block_entities())
+    }
+
     /// Sets the biome of a whole chunk.
     pub fn set_chunk_biome(&mut self, chunk_x: i32, chunk_z: i32, biome: i32) {
         self.chunks.entry((chunk_x, chunk_z)).or_default().biome = Some(biome);
@@ -347,36 +460,64 @@ impl World {
                 Self::data3d(chunk),
             ),
         ];
-        for (&sy, section) in &chunk.sections {
-            if section.is_air() {
+        let ys: std::collections::BTreeSet<i8> = chunk
+            .sections
+            .keys()
+            .chain(chunk.water.keys())
+            .copied()
+            .collect();
+        for sy in ys {
+            let blocks = chunk.sections.get(&sy).filter(|s| !s.is_air());
+            let water = chunk.water.get(&sy).filter(|s| !s.is_air());
+            if blocks.is_none() && water.is_none() {
                 continue;
             }
-            // The global ids become a small palette local to this subchunk; air first.
-            let mut palette = vec![Block::air()];
-            let indices = match section {
-                Section::Uniform(id) => {
-                    palette.push(self.registry[usize::from(*id)].clone());
-                    vec![1; 4096]
-                }
-                Section::Full(ids) => {
-                    let mut local: HashMap<u16, u16> = HashMap::from([(0, 0)]);
-                    ids.iter()
-                        .map(|&id| {
-                            *local.entry(id).or_insert_with(|| {
-                                palette.push(self.registry[usize::from(id)].clone());
-                                (palette.len() - 1) as u16
-                            })
-                        })
-                        .collect()
-                }
-            };
-            let bytes = subchunk::encode(sy, &Layer { palette, indices });
+            let mut layers = vec![self.layer(blocks)];
+            if water.is_some() {
+                layers.push(self.layer(water));
+            }
+            let bytes = subchunk::encode_layers(sy, &layers);
             records.push((
                 keys::chunk_key(cx, cz, ow, KeyTag::SubChunkPrefix, Some(sy)),
                 bytes,
             ));
         }
+        if !chunk.block_entities.is_empty() {
+            let mut bytes = Vec::new();
+            for entity in &chunk.block_entities {
+                crate::nbt::write_root(&mut bytes, "", entity);
+            }
+            records.push((
+                keys::chunk_key(cx, cz, ow, KeyTag::BlockEntity, None),
+                bytes,
+            ));
+        }
         records
+    }
+
+    /// One storage layer: the world's ids become a small palette local to the subchunk,
+    /// air first. No section means all air.
+    fn layer(&self, section: Option<&Section>) -> Layer {
+        let mut palette = vec![Block::air()];
+        let indices = match section {
+            None | Some(Section::Uniform(0)) => vec![0; 4096],
+            Some(Section::Uniform(id)) => {
+                palette.push(self.registry[usize::from(*id)].clone());
+                vec![1; 4096]
+            }
+            Some(Section::Full(ids)) => {
+                let mut local: HashMap<u16, u16> = HashMap::from([(0, 0)]);
+                ids.iter()
+                    .map(|&id| {
+                        *local.entry(id).or_insert_with(|| {
+                            palette.push(self.registry[usize::from(id)].clone());
+                            (palette.len() - 1) as u16
+                        })
+                    })
+                    .collect()
+            }
+        };
+        Layer { palette, indices }
     }
 
     /// Data3D: 256 heights (one per column, x + z * 16, counted from the bottom of the world),
@@ -585,7 +726,18 @@ pub fn inspect(dir: &Path) -> Result<String, String> {
     let mut chunks = std::collections::BTreeSet::new();
     let mut subchunks = 0usize;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut second_layer = 0usize;
+    let mut block_entities = 0usize;
     while let Some((key, value)) = iter.next() {
+        if key.len() == 9 && key[8] == KeyTag::BlockEntity as u8 {
+            let mut at = 0;
+            while at < value.len() {
+                let (_, _, used) = crate::nbt::read_root(&value[at..])
+                    .map_err(|e| format!("block entities: {e}"))?;
+                at += used;
+                block_entities += 1;
+            }
+        }
         if key.len() == 10 && key[8] == KeyTag::SubChunkPrefix as u8 {
             let cx = i32::from_le_bytes(key[0..4].try_into().unwrap());
             let cz = i32::from_le_bytes(key[4..8].try_into().unwrap());
@@ -598,10 +750,21 @@ pub fn inspect(dir: &Path) -> Result<String, String> {
                 ));
             }
             subchunks += 1;
+            if let Some(water) = layers.get(1) {
+                second_layer += water
+                    .indices
+                    .iter()
+                    .filter(|&&i| !water.palette[usize::from(i)].is_air())
+                    .count();
+            }
             for i in &layers[0].indices {
                 let block = &layers[0].palette[usize::from(*i)];
                 if !block.is_air() {
-                    *counts.entry(block.name.clone()).or_default() += 1;
+                    let name = match block.version {
+                        Some(v) => format!("{} (old version {v})", block.name),
+                        None => block.name.clone(),
+                    };
+                    *counts.entry(name).or_default() += 1;
                 }
             }
         }
@@ -614,6 +777,12 @@ pub fn inspect(dir: &Path) -> Result<String, String> {
     }
     let _ = writeln!(out, "Chunks: {}", chunks.len());
     let _ = writeln!(out, "Subchunks: {subchunks}");
+    if second_layer > 0 {
+        let _ = writeln!(out, "Waterlogged: {second_layer}");
+    }
+    if block_entities > 0 {
+        let _ = writeln!(out, "Block entities: {block_entities}");
+    }
     for (name, n) in counts {
         let _ = writeln!(out, "  {name}: {n}");
     }
@@ -703,6 +872,57 @@ mod tests {
         assert!(report.contains("minecraft:dirt: 131072"), "{report}");
         // Saving again to the same place is refused.
         assert!(matches!(w.save_folder(&dir), Err(SaveError::Exists(_))));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn waterlogged_blocks_and_block_entities_are_saved() {
+        let mut w = World::new("Layers");
+        let stone = w.id(&blocks::stone());
+        let water = w.id(&blocks::water());
+        let chest = w.id(&Block::new("chest"));
+        let slab = w.id(&Block::new("stone_block_slab"));
+        for x in 0..16 {
+            for z in 0..16 {
+                w.fill_column(x, z, -64, 60, stone);
+            }
+        }
+        w.set(3, 61, 4, slab);
+        w.set_water(3, 61, 4, water);
+        w.set(5, 61, 5, chest);
+        let items = vec![("id".to_string(), NbtTag::string("Chest"))];
+        w.add_block_entity(5, 61, 5, items.clone());
+        w.add_block_entity(5, 61, 5, items.clone());
+        assert_eq!(w.get_water(3, 61, 4), water);
+        assert_eq!(w.get_water(3, 62, 4), 0);
+        assert_eq!(w.block_entities_near(5, 5).len(), 1, "one entity a place");
+        let dir = temp("layers");
+        w.save_folder(&dir).unwrap();
+        let report = inspect(&dir).unwrap();
+        assert!(report.contains("Waterlogged: 1"), "{report}");
+        assert!(report.contains("Block entities: 1"), "{report}");
+
+        // The record holds the chest with its place.
+        let mut db = crate::db::open(&dir.join("db")).unwrap();
+        let key = keys::chunk_key(0, 0, Dimension::Overworld, KeyTag::BlockEntity, None);
+        let bytes = db.get(&key).unwrap();
+        let (_, entity, _) = crate::nbt::read_root(&bytes).unwrap();
+        let entity = NbtTag::Compound(entity);
+        assert_eq!(entity.get("x"), Some(&NbtTag::Int(5)));
+        assert_eq!(entity.get("y"), Some(&NbtTag::Int(61)));
+        assert_eq!(entity.get("id"), Some(&NbtTag::string("Chest")));
+        // The subchunk with the slab has two layers; the others have one.
+        let sub = keys::chunk_key(0, 0, Dimension::Overworld, KeyTag::SubChunkPrefix, Some(3));
+        let (_, layers) = subchunk::decode(&db.get(&sub).unwrap()).unwrap();
+        assert_eq!(layers.len(), 2);
+        let i = subchunk::index(3, 61 & 15, 4);
+        assert_eq!(
+            layers[1].palette[usize::from(layers[1].indices[i])],
+            blocks::water()
+        );
+        let sub = keys::chunk_key(0, 0, Dimension::Overworld, KeyTag::SubChunkPrefix, Some(2));
+        assert_eq!(subchunk::decode(&db.get(&sub).unwrap()).unwrap().1.len(), 1);
+        drop(db);
         fs::remove_dir_all(&dir).unwrap();
     }
 

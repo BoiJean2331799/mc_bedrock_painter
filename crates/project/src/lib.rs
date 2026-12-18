@@ -6,15 +6,19 @@
 //!   can be undone and redone. Each step keeps a copy of every tile it changed, taken just
 //!   before the first change, inside a memory budget.
 //! - The project file is a zip: `project.json` (settings, layer names, format version)
-//!   and one `tiles/X_Z.tile` per tile. Opening a project reads only `project.json`;
-//!   tiles load the first time they are read, so large maps open at once.
+//!   and one `tiles/X_Z.tile` per tile. Opening a project reads only `project.json` and
+//!   the structures; tiles load the first time they are read, so large maps open at once.
+//! - Imported `.mcstructure` files are kept as `structures/N.mcstructure`, and where they
+//!   stand on the map is in `project.json` (see [`structures`]).
 
 pub mod brush;
+pub mod colours;
 pub mod erode;
 pub mod paint;
 pub mod preview;
 pub mod render;
 pub mod shape;
+pub mod structures;
 pub mod tile;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -32,13 +36,15 @@ pub use brush::{Dab, Tool};
 pub use erode::{Area, Erosion};
 pub use paint::{Paint, PaintDab};
 pub use shape::{Fade, Mask, Outline, Shape};
+pub use structures::{Footprint, Ground, Placement, StructureInfo};
 pub use tile::{LayerId, TILE, Tile};
 
 /// What `project.json` says it is.
 pub const FORMAT: &str = "mc_bedrock_painter project";
 /// The project file version this code writes. Older versions are upgraded when opened;
 /// newer ones are refused, so an old copy of the app never damages a newer project.
-pub const VERSION: u32 = 1;
+/// Version 2 added structures.
+pub const VERSION: u32 = 2;
 
 /// Undo history keeps tile copies up to this many bytes, dropping the oldest steps.
 pub const DEFAULT_UNDO_BUDGET: usize = 512 * 1024 * 1024;
@@ -136,10 +142,15 @@ struct Header {
     layers: Vec<LayerDef>,
     /// Every tile in the file, as [x, z].
     tiles: Vec<[i32; 2]>,
+    /// Structure names; the Nth is in `structures/N.mcstructure`.
+    #[serde(default)]
+    structures: Vec<String>,
+    #[serde(default)]
+    placements: Vec<Placement>,
 }
 
-/// Upgrades a header read from an older project file. Version 1 is the first, so there
-/// is nothing to upgrade yet; later versions add their steps here.
+/// Upgrades a header read from an older project file. Version 1 had no structures, which
+/// reads as an empty list, so it needs no change.
 fn upgrade(header: Header) -> Result<Header> {
     if header.format != FORMAT {
         return Err(Error::Format(
@@ -165,10 +176,12 @@ enum Slot {
     Loaded(Tile),
 }
 
-/// One undo or redo step: each tile it touched, as it was before (`None`: no tile).
+/// One undo or redo step: each tile it touched, as it was before (`None`: no tile), and
+/// the structures on the map before it, when it moved any.
 struct Step {
     name: String,
     tiles: Vec<((i32, i32), Option<Tile>)>,
+    placements: Option<Vec<Placement>>,
 }
 
 impl Step {
@@ -176,7 +189,12 @@ impl Step {
         self.tiles
             .iter()
             .map(|(_, t)| 16 + t.as_ref().map_or(0, Tile::size))
-            .sum()
+            .sum::<usize>()
+            + self.placements.as_ref().map_or(0, |p| p.len() * 96)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tiles.is_empty() && self.placements.is_none()
     }
 }
 
@@ -208,6 +226,8 @@ pub struct Project {
     /// Anything changed since the last save, settings and layers included.
     unsaved: bool,
     history: History,
+    structures: Vec<structures::Stored>,
+    placements: Vec<Placement>,
 }
 
 impl Project {
@@ -223,6 +243,8 @@ impl Project {
                 budget: DEFAULT_UNDO_BUDGET,
                 ..History::default()
             },
+            structures: Vec::new(),
+            placements: Vec::new(),
         }
     }
 
@@ -434,6 +456,7 @@ impl Project {
             Step {
                 name: name.to_string(),
                 tiles: Vec::new(),
+                placements: None,
             },
             HashSet::new(),
         ));
@@ -442,7 +465,7 @@ impl Project {
     /// Ends the open step. A new step clears the redo list.
     pub fn end_edit(&mut self) {
         if let Some((step, _)) = self.history.open.take()
-            && !step.tiles.is_empty()
+            && !step.is_empty()
         {
             self.history.undo.push(step);
             self.history.redo.clear();
@@ -496,10 +519,14 @@ impl Project {
             replaced.push((key, current));
             self.changed.insert(key);
         }
+        let placements = step
+            .placements
+            .map(|p| std::mem::replace(&mut self.placements, p));
         self.unsaved = true;
         Ok(Step {
             name: step.name,
             tiles: replaced,
+            placements,
         })
     }
 
@@ -525,6 +552,8 @@ impl Project {
             settings: self.settings.clone(),
             layers: self.layers.clone(),
             tiles: keys.iter().map(|&(x, z)| [x, z]).collect(),
+            structures: self.structures.iter().map(|s| s.name.clone()).collect(),
+            placements: self.placements.clone(),
         };
         let temp = path.with_extension("bpaint-saving");
         {
@@ -535,6 +564,10 @@ impl Project {
             let json =
                 serde_json::to_vec_pretty(&header).map_err(|e| Error::Format(e.to_string()))?;
             zip.write_all(&json)?;
+            for (i, s) in self.structures.iter().enumerate() {
+                zip.start_file(format!("structures/{i}.mcstructure"), options)?;
+                zip.write_all(&s.bytes)?;
+            }
             for key in &keys {
                 match self.tiles.get(key) {
                     Some(Slot::Loaded(t)) => {
@@ -586,6 +619,17 @@ impl Project {
             }
             tiles.insert((x, z), Slot::OnDisk);
         }
+        let mut structures = Vec::with_capacity(header.structures.len());
+        for (i, name) in header.structures.iter().enumerate() {
+            let mut bytes = Vec::new();
+            archive
+                .by_name(&format!("structures/{i}.mcstructure"))
+                .map_err(|_| {
+                    Error::Format(format!("the project file is missing structure {name}"))
+                })?
+                .read_to_end(&mut bytes)?;
+            structures.push(structures::Stored::new(name.clone(), bytes)?);
+        }
         Ok(Project {
             settings: header.settings,
             layers: header.layers,
@@ -597,6 +641,8 @@ impl Project {
                 budget: DEFAULT_UNDO_BUDGET,
                 ..History::default()
             },
+            structures,
+            placements: header.placements,
         })
     }
 
@@ -649,7 +695,7 @@ impl Project {
                 }
             }
         }
-        Ok(Grid {
+        let mut grid = Grid {
             width,
             height,
             x0: tx0 * TILE as i32,
@@ -658,13 +704,18 @@ impl Project {
             terrain: terrain.map(|(_, v)| v).unwrap_or_default(),
             biome: biome.map(|(_, v)| v).unwrap_or_default(),
             features: features.into_iter().map(|(f, (_, v))| (f, v)).collect(),
-        })
+        };
+        self.clear_under_structures(&mut grid);
+        Ok(grid)
     }
 
-    /// Builds the Bedrock world.
+    /// Builds the Bedrock world: the terrain, then the structures over it.
     pub fn to_world(&mut self) -> Result<(World, Report)> {
         let grid = self.grid()?;
-        terrain::generate_grid(&grid, &self.export_settings()).map_err(Error::Format)
+        let (mut world, mut report) =
+            terrain::generate_grid(&grid, &self.export_settings()).map_err(Error::Format)?;
+        (report.structures, report.structure_blocks) = self.stamp_structures(&mut world, &grid);
+        Ok((world, report))
     }
 }
 

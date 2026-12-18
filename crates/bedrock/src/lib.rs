@@ -8,6 +8,7 @@
 //! - [`db`]: LevelDB with Bedrock's compressors
 //! - [`level_dat`]: world settings
 //! - [`world`]: an in-memory world you fill with blocks and save
+//! - [`structure`]: `.mcstructure` files, read, turned and mirrored
 //!
 //! The format details follow the Minecraft Wiki's "Bedrock Edition level format" page and
 //! Arnis (Apache-2.0, github.com/louis-e/arnis), whose Bedrock writer is tested in game.
@@ -17,9 +18,11 @@ pub mod db;
 pub mod keys;
 pub mod level_dat;
 pub mod nbt;
+pub mod structure;
 pub mod subchunk;
 pub mod world;
 
 pub use block::{Block, blocks};
 pub use level_dat::GameMode;
+pub use structure::Structure;
 pub use world::{Chunk, SaveError, World};

@@ -23,6 +23,10 @@ fn bedrock_world_reads_our_blocks_and_heights() {
         }
     }
     w.set(3, 80, 3, water);
+    // A waterlogged slab: its subchunk gets a second layer, which must still read.
+    let slab = w.id(&bedrock::Block::new("stone_block_slab"));
+    w.set(5, 81, 5, slab);
+    w.set_water(5, 81, 5, water);
 
     let dir = std::env::temp_dir().join(format!("bpaint-indep-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -42,6 +46,10 @@ fn bedrock_world_reads_our_blocks_and_heights() {
     // (x + z) mod 5 = (1 + 1) mod 5 = 2, so the grass sits at 66.
     assert_eq!(name_at(1, 66, 1).as_deref(), Some("minecraft:grass_block"));
     assert_eq!(name_at(3, 80, 3).as_deref(), Some("minecraft:water"));
+    assert_eq!(
+        name_at(5, 81, 5).as_deref(),
+        Some("minecraft:stone_block_slab")
+    );
     assert_eq!(name_at(1, 67, 1).as_deref(), Some("minecraft:air"));
 
     // Heights: top block + 1, read through bedrock-world's own Data3D parser.

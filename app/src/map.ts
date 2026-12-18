@@ -46,6 +46,8 @@ export class MapView {
   private generation = 0;
   /** Painted biomes are tinted in when true. */
   private biomes = false;
+  /** Draws more on top of the tiles and under the brush, such as structures. */
+  overlay: ((ctx: CanvasRenderingContext2D) => void) | null = null;
   /** Called after each draw, so the 3D view can follow the map. */
   onDraw: (() => void) | null = null;
 
@@ -243,6 +245,8 @@ export class MapView {
       }
     }
 
+    this.overlay?.(ctx);
+
     if (this.cursor) {
       const c = this.toScreen(this.cursor.x, this.cursor.z);
       const r = Math.max(this.cursor.radius * this.scale, 2);
@@ -274,7 +278,8 @@ export class MapView {
     this.trimCache();
   }
 
-  private toScreen(x: number, z: number) {
+  /** Where a world position is on the canvas, in CSS pixels. */
+  toScreen(x: number, z: number) {
     return {
       x: (x - this.cx) * this.scale + this.canvas.clientWidth / 2,
       y: (z - this.cz) * this.scale + this.canvas.clientHeight / 2,

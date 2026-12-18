@@ -44,9 +44,21 @@ pub struct Layer {
 
 /// Encodes a subchunk with one storage layer.
 pub fn encode(y_index: i8, layer: &Layer) -> Vec<u8> {
-    let mut out = Vec::with_capacity(2048);
-    out.extend_from_slice(&[9, 1, y_index as u8]);
-    write_layer(&mut out, layer);
+    encode_layers(y_index, std::slice::from_ref(layer))
+}
+
+/// Encodes a subchunk with one or more storage layers. The second layer holds water
+/// inside waterlogged blocks.
+pub fn encode_layers(y_index: i8, layers: &[Layer]) -> Vec<u8> {
+    assert!(
+        !layers.is_empty() && layers.len() < 256,
+        "a subchunk holds 1 to 255 layers"
+    );
+    let mut out = Vec::with_capacity(2048 * layers.len());
+    out.extend_from_slice(&[9, layers.len() as u8, y_index as u8]);
+    for layer in layers {
+        write_layer(&mut out, layer);
+    }
     out
 }
 

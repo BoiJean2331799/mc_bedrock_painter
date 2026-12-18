@@ -166,6 +166,9 @@ impl Project {
         }
         for z in z0..z0 + h as i32 {
             for x in x0..x0 + w as i32 {
+                if self.near_structure(x, z) {
+                    continue;
+                }
                 for &(f, id) in &kinds {
                     let d = self.layer(x, z, id)?;
                     if terrain::paint::tree_at(f, x, z, d) {

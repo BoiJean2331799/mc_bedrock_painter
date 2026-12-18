@@ -56,12 +56,23 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    shows the result while you move the sliders, **Rain again** tries other raindrops, and
    **Apply** keeps it as one undo step (**Cancel** puts it back). The edge of the area fades
    out over 12 blocks, so there is no step where it stops.
-4. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
-5. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
+4. **Structures** (or 0) places your own builds. **Import…** reads a `.mcstructure` file
+   (made with a structure block or a structure editor) and keeps a copy in the project.
+   Pick one in the list, and a dashed outline follows the mouse; click to place it. Click a
+   placed one to pick it, drag it to move it, **Left** and **Right** (or , and .) turn it,
+   **Mirror** (or M) flips it, and Delete takes it off. **Ground** decides what happens under
+   it: **Fill under it** builds the ground up so nothing floats, **Flatten** levels a pad
+   with a soft edge, and **As is** leaves the ground alone. **Sink** lowers it into the
+   ground, and **Air in it clears the ground** empties rooms that would be full of dirt.
+   Trees keep out of the way, and the 3D view shows the blocks. Chests keep what is in them,
+   and old blocks such as `log` and `planks` keep the version they were saved with, so the
+   game updates them itself.
+5. Scroll to zoom. Drag with the right or middle button, or hold Space and drag, to move.
+6. **3D view** opens a 3D picture of what the map shows, beside it. It follows the map as you
    move and zoom, and changes while you paint. Drag in it to turn, right-drag to move, scroll
    to zoom. It shows painted ground and trees too. **Blocks near the middle** shows the
    128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures).
-6. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
+7. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
    folder for a server, with the world name, game mode, sea level and snow line.
 
 | Keys | |
@@ -70,11 +81,12 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 | Ctrl/Cmd + S, Ctrl/Cmd + Shift + S | Save, save as |
 | Ctrl/Cmd + N, O, E | New, open, export |
 | 1 to 5 | Raise, lower, smooth, flatten, noise |
-| 6, 7, 8, 9 | Ground, biome, trees, erode |
+| 6, 7, 8, 9, 0 | Ground, biome, trees, erode, structures |
 | R | Erode a whole area |
 | X | Erase on or off |
 | [ and ] | Smaller or bigger brush |
-| , and . | Turn the brush 15° left or right |
+| , and . | Turn the brush 15° left or right (a structure: a quarter turn) |
+| M, Delete, Esc | Structures: mirror, take off, let go of the picked one |
 | F, + and − | Show the whole map, zoom in, zoom out |
 | V | Show or hide the 3D view |
 | B | Blocks near the middle of the 3D view, on or off |

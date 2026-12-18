@@ -104,6 +104,7 @@ export class View3D {
   private water: THREE.Mesh;
   private blocks = new THREE.Group();
   private trees = new THREE.Group();
+  private structures = new THREE.Group();
   private palettes: Palettes | null = null;
   private region: Region | null = null;
   private sea = 62;
@@ -162,6 +163,7 @@ export class View3D {
     this.scene.add(this.water);
     this.scene.add(this.blocks);
     this.scene.add(this.trees);
+    this.scene.add(this.structures);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.maxPolarAngle = Math.PI * 0.49;
@@ -217,6 +219,7 @@ export class View3D {
     this.blockArea = null;
     this.clearBlocks();
     this.clearTrees();
+    this.clearStructures();
     this.terrain.geometry.dispose();
     this.terrain.geometry = new THREE.BufferGeometry();
     this.needsRender = true;
@@ -258,6 +261,7 @@ export class View3D {
     if (this.open) {
       void this.loadHeights(region, true);
       void this.loadTrees();
+      void this.loadStructures();
     }
   }
 
@@ -276,6 +280,7 @@ export class View3D {
     if (touches(r.x0, r.z0, rx1, rz1)) {
       void this.loadHeights(r, false);
       void this.loadTrees();
+      void this.loadStructures();
     }
     const b = this.blockArea;
     if (b && touches(b.x0, b.z0, b.x0 + BLOCK_AREA, b.z0 + BLOCK_AREA)) void this.loadBlocks(b);
@@ -285,8 +290,14 @@ export class View3D {
     if (!this.open) return;
     if (this.region) void this.loadHeights(this.region, true);
     void this.loadTrees();
+    void this.loadStructures();
     if (this.blockArea) void this.loadBlocks(this.blockArea);
     else this.updateBlocks();
+  }
+
+  /** Structures were placed, moved or taken off. */
+  structuresChanged() {
+    if (this.open) void this.loadStructures();
   }
 
   private resize() {
@@ -624,6 +635,74 @@ export class View3D {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
       this.trees.add(mesh);
+    }
+    this.needsRender = true;
+  }
+
+  private clearStructures() {
+    for (const child of [...this.structures.children]) {
+      const mesh = child as THREE.InstancedMesh;
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      this.structures.remove(mesh);
+    }
+    this.needsRender = true;
+  }
+
+  /** The blocks of placed structures, as coloured cubes, when the area is small enough. */
+  private loadStructures() {
+    return this.once("structures", async () => {
+      const r = this.region;
+      if (!r) return;
+      const w = r.nx * r.step;
+      const d = r.nz * r.step;
+      if (w > TREE_AREA || d > TREE_AREA) {
+        this.clearStructures();
+        return;
+      }
+      const bytes = new DataView(await api.structureBlocks(r.x0, r.z0, w, d));
+      if (r !== this.region) {
+        this.again.add("structures");
+        return;
+      }
+      this.buildStructures(bytes);
+    });
+  }
+
+  private buildStructures(bytes: DataView) {
+    const n = Math.floor(bytes.byteLength / 16);
+    let clear = 0;
+    for (let i = 0; i < n; i++) if (bytes.getUint8(i * 16 + 15) < 255) clear++;
+    const solid = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), Math.max(n - clear, 1));
+    const glass = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.45, depthWrite: false }),
+      Math.max(clear, 1),
+    );
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    let ns = 0;
+    let ng = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * 16;
+      m.makeTranslation(bytes.getInt32(o, true) + 0.5, bytes.getInt32(o + 4, true) + 0.5, bytes.getInt32(o + 8, true) + 0.5);
+      c.setRGB(bytes.getUint8(o + 12) / 255, bytes.getUint8(o + 13) / 255, bytes.getUint8(o + 14) / 255, THREE.SRGBColorSpace);
+      if (bytes.getUint8(o + 15) < 255) {
+        glass.setMatrixAt(ng, m);
+        glass.setColorAt(ng++, c);
+      } else {
+        solid.setMatrixAt(ns, m);
+        solid.setColorAt(ns++, c);
+      }
+    }
+    solid.count = ns;
+    glass.count = ng;
+    this.clearStructures();
+    for (const mesh of [solid, glass]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      this.structures.add(mesh);
     }
     this.needsRender = true;
   }

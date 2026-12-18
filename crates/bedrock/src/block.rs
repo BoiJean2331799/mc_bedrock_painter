@@ -11,6 +11,11 @@ pub const BLOCK_STATE_VERSION: i32 = (1 << 24) | (21 << 16) | (60 << 8) | 33;
 pub struct Block {
     pub name: String,
     pub states: Vec<(String, Tag)>,
+    /// The block state version this was saved with, when it isn't
+    /// [`BLOCK_STATE_VERSION`]. Structures saved by older games hold old names such as
+    /// `minecraft:log` with an `old_log_type` state; the game upgrades them on load only
+    /// when they keep their old version.
+    pub version: Option<i32>,
 }
 
 impl Block {
@@ -24,6 +29,7 @@ impl Block {
         Block {
             name,
             states: Vec::new(),
+            version: None,
         }
     }
 
@@ -46,7 +52,10 @@ impl Block {
         vec![
             ("name".into(), Tag::String(self.name.clone())),
             ("states".into(), Tag::Compound(self.states.clone())),
-            ("version".into(), Tag::Int(BLOCK_STATE_VERSION)),
+            (
+                "version".into(),
+                Tag::Int(self.version.unwrap_or(BLOCK_STATE_VERSION)),
+            ),
         ]
     }
 
@@ -60,15 +69,23 @@ impl Block {
             Some(Tag::Compound(s)) => s.clone(),
             _ => Vec::new(),
         };
+        let version = match root.get("version") {
+            Some(Tag::Int(v)) if *v != BLOCK_STATE_VERSION => Some(*v),
+            _ => None,
+        };
         Some(Block {
             name: name.clone(),
             states,
+            version,
         })
     }
 
     /// A text key that tells two states apart, used to give each distinct state one id.
     pub fn key(&self) -> String {
-        format!("{}{:?}", self.name, self.states)
+        match self.version {
+            Some(v) => format!("{}{:?}@{v}", self.name, self.states),
+            None => format!("{}{:?}", self.name, self.states),
+        }
     }
 }
 
@@ -101,5 +118,28 @@ pub mod blocks {
     /// Still water.
     pub fn water() -> Block {
         Block::new("water").with("liquid_depth", Tag::Int(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_versions_are_kept_and_the_current_one_is_left_out() {
+        // A 1.18 structure's planks: the game upgrades the name only if the version stays.
+        let mut old = Block::new("planks").with("wood_type", Tag::String("spruce".into()));
+        old.version = Some(0x0112_0001);
+        let back = Block::from_nbt(&old.to_nbt()).unwrap();
+        assert_eq!(back, old);
+        assert_ne!(
+            back.key(),
+            Block::new("planks")
+                .with("wood_type", Tag::String("spruce".into()))
+                .key()
+        );
+
+        let now = blocks::stone();
+        assert_eq!(Block::from_nbt(&now.to_nbt()).unwrap(), now);
     }
 }

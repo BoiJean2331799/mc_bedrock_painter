@@ -9,19 +9,25 @@ import {
   type Dab,
   type ErodeRequest,
   type Fade,
+  type Ground,
   type Info,
   type Mode,
   type PaintDab,
   type Palettes,
   type PaintTool,
+  type Placement,
+  type PlaceResult,
+  type StructureInfo,
   type Tool,
 } from "./api";
 import { MapView, clamp } from "./map";
+import { StructureLayer, footprintOf } from "./structures";
 import type { View3D } from "./view3d";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const map = new MapView($<HTMLCanvasElement>("map"));
+const layer = new StructureLayer(map);
 let info: Info | null = null;
 let busy = false;
 
@@ -74,6 +80,7 @@ const TOOL_NAMES: Record<Tool, string> = {
   ground: "Paint ground",
   biome: "Paint biome",
   trees: "Paint trees",
+  structure: "Structures",
 };
 const TOOL_HINTS: Record<Tool, string> = {
   raise: "Builds the ground up. Hold the button to keep raising.",
@@ -85,6 +92,9 @@ const TOOL_HINTS: Record<Tool, string> = {
   ground: "Paints the top blocks. Pick a type above; the soil under it changes too.",
   biome: "Paints the biome, which sets grass and water colours, weather and which animals spawn.",
   trees: "Each stroke adds more. Dark dots on the map are the exact trees the world gets.",
+  structure:
+    "Click the map to place the picked structure. Click one to pick it, drag to move it. " +
+    "Press , and . to turn it, M to mirror it, Delete to take it off.",
 };
 const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees"];
 const isPaint = (t: Tool): t is PaintTool => (PAINT_TOOLS as Tool[]).includes(t);
@@ -144,6 +154,12 @@ function setTool(t: Tool) {
   });
   $("tool-hint").textContent = TOOL_HINTS[t];
   $("paint-panel").hidden = !isPaint(t);
+  $("structure-panel").hidden = t !== "structure";
+  $("brush-settings").hidden = t === "structure";
+  if (t === "structure") {
+    map.cursor = null;
+    showStructures();
+  } else layer.ghost = null;
   // Ground types and biomes are painted fully inside the brush; strength is for the rest.
   $("strength-wrap").hidden = t === "ground" || t === "biome";
   showSwatches();
@@ -363,7 +379,10 @@ function loaded(next: Info) {
   update(next);
   map.setTiles(next.tiles);
   view3d?.reset();
+  layer.selected = null;
+  layer.forget();
   map.fit();
+  void reloadStructures();
 }
 
 // ---- New project ----
@@ -551,6 +570,9 @@ exportForm.addEventListener("submit", async (e) => {
       (report.trees || report.plants
         ? `${report.trees.toLocaleString()} trees and ${report.plants.toLocaleString()} plants.\n`
         : "") +
+      (report.structures
+        ? `${report.structures.toLocaleString()} structure${report.structures === 1 ? "" : "s"} placed.\n`
+        : "") +
       `You'll start at ${x} ${y} ${z}.`,
     { title: "World exported", kind: "info" },
   );
@@ -680,6 +702,270 @@ $("btn-erode").addEventListener("click", () => {
 });
 showErodeValues();
 
+// ---- Structures ----
+
+let structureList: StructureInfo[] = [];
+let pickedName: string | null = null;
+/** Turn, mirror and ground for the next placement; the picked placement shows its own. */
+const next: Pick<Placement, "turn" | "mirror" | "ground" | "sink" | "clear"> = {
+  turn: 0,
+  mirror: false,
+  ground: "fill",
+  sink: 0,
+  clear: true,
+};
+let dragging: { id: number; dx: number; dz: number; moved: boolean } | null = null;
+const groundSelect = $<HTMLSelectElement>("structure-ground");
+const sinkInput = $<HTMLInputElement>("structure-sink");
+const clearBox = $<HTMLInputElement>("structure-clear");
+
+async function reloadStructures() {
+  if (!info) {
+    structureList = [];
+    layer.placements = [];
+  } else {
+    [structureList, layer.placements] = await Promise.all([api.structures(), api.placements()]);
+  }
+  if (pickedName && !structureList.some((s) => s.name === pickedName)) pickedName = null;
+  if (!pickedName && structureList.length) pickedName = structureList[0].name;
+  if (layer.selected !== null && !layer.picked) layer.selected = null;
+  showStructures();
+  view3d?.structuresChanged();
+}
+
+function sizeText(s: StructureInfo) {
+  const [x, y, z] = s.size;
+  return `${x}×${z}×${y} · ${s.blocks.toLocaleString()} blocks${s.placed ? ` · ${s.placed} on map` : ""}`;
+}
+
+function showStructures() {
+  const box = $("structure-list");
+  box.replaceChildren();
+  if (!structureList.length) {
+    const note = document.createElement("div");
+    note.className = "empty-note";
+    note.textContent = info ? "No structures yet." : "Open a project first.";
+    box.append(note);
+  }
+  for (const s of structureList) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.classList.toggle("active", s.name === pickedName);
+    const name = document.createElement("span");
+    name.textContent = s.name;
+    const small = document.createElement("small");
+    small.textContent = sizeText(s);
+    b.title = `${s.size[0]} wide, ${s.size[2]} deep, ${s.size[1]} high`;
+    b.append(name, small);
+    b.addEventListener("click", () => {
+      pickedName = s.name;
+      layer.selected = null;
+      showStructures();
+    });
+    box.append(b);
+  }
+  box.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  $<HTMLButtonElement>("import-structure").disabled = !info;
+  $("remove-structure").hidden = !pickedName;
+
+  const p = layer.picked;
+  const shown = p ?? next;
+  groundSelect.value = shown.ground;
+  sinkInput.value = String(shown.sink);
+  clearBox.checked = shown.clear;
+  $("mirror").classList.toggle("active", shown.mirror);
+  $("remove-placement").hidden = !p;
+  $("placement-title").textContent = p
+    ? `${p.structure} at x ${p.x}, z ${p.z}. Drag it to move it.`
+    : pickedName
+      ? `Click the map to place ${pickedName}.`
+      : info
+        ? "Import a .mcstructure file to start."
+        : "";
+  updateGhost();
+  map.redraw();
+}
+
+function updateGhost() {
+  const s = structureList.find((x) => x.name === pickedName);
+  if (tool !== "structure" || !s || !pointer || !info || panning || spaceHeld || dragging || layer.selected !== null) {
+    layer.ghost = null;
+    return;
+  }
+  const w = map.toWorld(pointer.x, pointer.y);
+  const x = Math.floor(w.x);
+  const z = Math.floor(w.z);
+  layer.ghost = layer.at(x, z)
+    ? null
+    : { structure: s.name, turn: next.turn, mirror: next.mirror, footprint: footprintOf(s, x, z, next.turn) };
+}
+
+function placed(r: PlaceResult) {
+  update(r.info);
+  layer.placements = r.placements;
+  layer.selected = r.id;
+  if (r.changed.length) {
+    map.invalidate(r.changed);
+    view3d?.tilesChanged(r.changed);
+  }
+  view3d?.structuresChanged();
+  // The "placed" counts in the list change too.
+  void api.structures().then((list) => {
+    structureList = list;
+    showStructures();
+  });
+  showStructures();
+}
+
+/** Runs one change to structures, one at a time, after any stroke still being sent. */
+function structureChange(work: () => Promise<void>) {
+  queue(async () => {
+    try {
+      await work();
+    } catch (e) {
+      say(errorText(e));
+      await reloadStructures();
+    }
+  });
+}
+
+async function structureDown(wx: number, wz: number) {
+  const x = Math.floor(wx);
+  const z = Math.floor(wz);
+  const hit = layer.at(x, z);
+  if (hit) {
+    layer.selected = hit.id;
+    dragging = { id: hit.id, dx: hit.x - wx, dz: hit.z - wz, moved: false };
+    showStructures();
+    return;
+  }
+  if (layer.selected !== null) {
+    // A click beside the picked one lets it go; the next click places.
+    layer.selected = null;
+    showStructures();
+    return;
+  }
+  if (!pickedName) {
+    say("Import a structure first, with Import… in the panel.");
+    return;
+  }
+  const placement: Placement = { id: 0, structure: pickedName, x, z, ...next };
+  structureChange(async () => {
+    placed(await api.placeStructure(placement));
+    // Stay ready to place more; a click on one picks it.
+    layer.selected = null;
+    showStructures();
+  });
+}
+
+function dragTo(wx: number, wz: number) {
+  const p = layer.placements.find((q) => q.id === dragging?.id);
+  if (!p || !dragging) return;
+  const x = Math.round(wx + dragging.dx);
+  const z = Math.round(wz + dragging.dz);
+  if (x === p.x && z === p.z) return;
+  p.footprint = { ...p.footprint, x0: p.footprint.x0 + x - p.x, z0: p.footprint.z0 + z - p.z };
+  p.x = x;
+  p.z = z;
+  dragging.moved = true;
+  $("placement-title").textContent = `${p.structure} at x ${p.x}, z ${p.z}`;
+  map.redraw();
+}
+
+async function endDrag() {
+  const d = dragging;
+  dragging = null;
+  const p = layer.placements.find((q) => q.id === d?.id);
+  if (!d?.moved || !p) return;
+  const { footprint: _, ...placement } = p;
+  structureChange(async () => placed(await api.updatePlacement(placement)));
+}
+
+/** Changes the picked placement, or the settings for the next one. */
+function changeStructure(change: Partial<Placement>) {
+  const p = layer.picked;
+  if (!p) {
+    Object.assign(next, change);
+    showStructures();
+    return;
+  }
+  const { footprint: _, ...placement } = p;
+  structureChange(async () => placed(await api.updatePlacement({ ...placement, ...change })));
+}
+
+async function turnStructure(by: number) {
+  const turn = (((layer.picked ?? next).turn + by) % 4 + 4) % 4;
+  changeStructure({ turn });
+}
+
+async function mirrorStructure() {
+  changeStructure({ mirror: !(layer.picked ?? next).mirror });
+}
+
+async function removePlacement() {
+  const p = layer.picked;
+  if (!p) return;
+  structureChange(async () => {
+    update(await api.removePlacement(p.id));
+    layer.selected = null;
+    await reloadStructures();
+    // Flattened ground stays; Undo brings the structure back.
+    say(`Took ${p.structure} off the map. Undo puts it back.`);
+  });
+}
+
+$("turn-left").addEventListener("click", () => void turnStructure(-1));
+$("turn-right").addEventListener("click", () => void turnStructure(1));
+$("mirror").addEventListener("click", () => void mirrorStructure());
+$("remove-placement").addEventListener("click", () => void removePlacement());
+groundSelect.addEventListener("change", () => changeStructure({ ground: groundSelect.value as Ground }));
+sinkInput.addEventListener("change", () => {
+  const sink = clamp(Math.round(Number(sinkInput.value) || 0), -64, 64);
+  changeStructure({ sink });
+});
+clearBox.addEventListener("change", () => changeStructure({ clear: clearBox.checked }));
+
+$("import-structure").addEventListener("click", async () => {
+  if (!info) return;
+  const path = await open({
+    title: "Import a structure",
+    filters: [{ name: "Bedrock structure", extensions: ["mcstructure"] }],
+  });
+  if (typeof path !== "string") return;
+  const name = await withBusy("Reading the structure…", () => api.importStructure(path));
+  if (!name) return;
+  pickedName = name;
+  layer.selected = null;
+  update(await api.info());
+  await reloadStructures();
+  say(`Added ${name}. Click the map to place it.`);
+});
+
+$("remove-structure").addEventListener("click", async () => {
+  const s = structureList.find((x) => x.name === pickedName);
+  if (!s) return;
+  if (s.placed) {
+    await message(
+      `${s.name} is on the map ${s.placed === 1 ? "once" : `${s.placed} times`}. Take ${s.placed === 1 ? "it" : "them"} off the map first.`,
+      { title: "Remove structure", kind: "info" },
+    );
+    return;
+  }
+  const yes = await ask(`Remove ${s.name} from this project? Your .mcstructure file stays where it is.`, {
+    title: "Remove structure",
+    kind: "warning",
+  });
+  if (!yes) return;
+  try {
+    update(await api.removeStructure(s.name));
+    layer.forget(s.name);
+    pickedName = null;
+    await reloadStructures();
+  } catch (e) {
+    say(errorText(e));
+  }
+});
+
 // ---- Undo, redo ----
 
 async function undo() {
@@ -688,6 +974,7 @@ async function undo() {
     update(await api.undo());
     map.invalidateAll();
     view3d?.refreshAll();
+    await reloadStructures();
   } catch (e) {
     say(errorText(e));
   }
@@ -698,6 +985,7 @@ async function redo() {
     update(await api.redo());
     map.invalidateAll();
     view3d?.refreshAll();
+    await reloadStructures();
   } catch (e) {
     say(errorText(e));
   }
@@ -722,7 +1010,10 @@ let chain: Promise<unknown> = Promise.resolve();
 let pointer: { x: number; y: number } | null = null;
 
 function updateCursor() {
-  if (!pointer || !info || panning || spaceHeld) {
+  if (tool === "structure") {
+    map.cursor = null;
+    updateGhost();
+  } else if (!pointer || !info || panning || spaceHeld) {
     map.cursor = null;
   } else {
     const w = map.toWorld(pointer.x, pointer.y);
@@ -827,6 +1118,11 @@ canvas.addEventListener("pointerdown", (e) => {
     updateCursor();
     return;
   }
+  if (e.button === 0 && tool === "structure") {
+    const w = map.toWorld(e.offsetX, e.offsetY);
+    void structureDown(w.x, w.z);
+    return;
+  }
   if (e.button === 0 && !painting) {
     const w = map.toWorld(e.offsetX, e.offsetY);
     startStroke(w.x, w.z);
@@ -842,6 +1138,7 @@ canvas.addEventListener("pointermove", (e) => {
   }
   const w = map.toWorld(e.offsetX, e.offsetY);
   if (painting) strokeTo(w.x, w.z);
+  if (dragging) dragTo(w.x, w.z);
   updateCursor();
   showPosition(w.x, w.z);
 });
@@ -854,6 +1151,7 @@ function pointerUp(e: PointerEvent) {
     updateCursor();
   }
   if (painting && e.button === 0) endStroke();
+  if (dragging && e.button === 0) void endDrag();
 }
 canvas.addEventListener("pointerup", pointerUp);
 canvas.addEventListener("pointercancel", (e) => {
@@ -965,6 +1263,20 @@ window.addEventListener("keydown", (e) => {
     openErode();
   } else if (k === "x") {
     eraseBox.checked = !eraseBox.checked;
+  } else if (e.key === "0") {
+    setTool("structure");
+  } else if (tool === "structure" && e.key === ",") {
+    void turnStructure(-1);
+  } else if (tool === "structure" && e.key === ".") {
+    void turnStructure(1);
+  } else if (tool === "structure" && k === "m") {
+    void mirrorStructure();
+  } else if (tool === "structure" && (e.key === "Delete" || e.key === "Backspace")) {
+    e.preventDefault();
+    void removePlacement();
+  } else if (tool === "structure" && e.key === "Escape") {
+    layer.selected = null;
+    showStructures();
   } else if (e.key === ",") {
     turnBrush(-15);
   } else if (e.key === ".") {

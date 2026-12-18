@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use project::{
-    Area, Dab, Erosion, Fade, Mask, Mode, Outline, Paint, PaintDab, Project, Settings, Shape, Tool,
+    Area, Dab, Erosion, Fade, Footprint, Ground, Mask, Mode, Outline, Paint, PaintDab, Placement,
+    Project, Settings, Shape, StructureInfo, TILE, Tool,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -743,6 +744,199 @@ fn redo(state: State<'_, Shared>) -> Result<Info, String> {
     })
 }
 
+// ---- Structures ----
+
+/// A structure on the map, with the rectangle it covers.
+#[derive(Serialize)]
+struct PlacementView {
+    #[serde(flatten)]
+    placement: Placement,
+    footprint: Footprint,
+}
+
+fn placements_of(p: &Project) -> Vec<PlacementView> {
+    p.placements()
+        .iter()
+        .filter_map(|q| {
+            Some(PlacementView {
+                placement: q.clone(),
+                footprint: p.footprint(q)?,
+            })
+        })
+        .collect()
+}
+
+/// Tiles a change around a footprint may have touched: flattening reaches past its edges.
+fn tiles_around(f: Footprint) -> Vec<[i32; 2]> {
+    let reach = project::structures::BLEND + 2;
+    let t = TILE as i32;
+    let (x0, z0) = ((f.x0 - reach).div_euclid(t), (f.z0 - reach).div_euclid(t));
+    let (x1, z1) = (
+        (f.x0 + f.width + reach).div_euclid(t),
+        (f.z0 + f.depth + reach).div_euclid(t),
+    );
+    (z0..=z1)
+        .flat_map(|z| (x0..=x1).map(move |x| [x, z]))
+        .collect()
+}
+
+#[derive(Serialize)]
+struct PlaceResult {
+    id: u32,
+    info: Info,
+    placements: Vec<PlacementView>,
+    /// Tiles whose ground changed (flattening), to draw again.
+    changed: Vec<[i32; 2]>,
+}
+
+/// Adds a `.mcstructure` file to the project. Returns the name it is kept under.
+#[tauri::command]
+async fn import_structure(state: State<'_, Shared>, path: String) -> Result<String, String> {
+    let path = PathBuf::from(path);
+    let bytes = background({
+        let path = path.clone();
+        move || std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+    })
+    .await?;
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "structure".into());
+    with_project(&state, |p| {
+        p.import_structure(&name, bytes).map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command]
+fn structures(state: State<'_, Shared>) -> Result<Vec<StructureInfo>, String> {
+    with_project(&state, |p| Ok(p.structures()))
+}
+
+#[tauri::command]
+fn remove_structure(state: State<'_, Shared>, name: String) -> Result<Info, String> {
+    with_project(&state, |p| {
+        p.remove_structure(&name).map_err(|e| e.to_string())?;
+        Ok(info_of(p))
+    })
+}
+
+#[tauri::command]
+fn placements(state: State<'_, Shared>) -> Result<Vec<PlacementView>, String> {
+    with_project(&state, |p| Ok(placements_of(p)))
+}
+
+#[tauri::command]
+fn place_structure(state: State<'_, Shared>, placement: Placement) -> Result<PlaceResult, String> {
+    with_project(&state, |p| {
+        let flatten = placement.ground == Ground::Flatten;
+        let id = p.place(placement).map_err(|e| e.to_string())?;
+        let changed = match p.placements().iter().find(|q| q.id == id) {
+            Some(q) if flatten => p.footprint(q).map(tiles_around).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        Ok(PlaceResult {
+            id,
+            info: info_of(p),
+            placements: placements_of(p),
+            changed,
+        })
+    })
+}
+
+#[tauri::command]
+fn update_placement(state: State<'_, Shared>, placement: Placement) -> Result<PlaceResult, String> {
+    with_project(&state, |p| {
+        let id = placement.id;
+        let before = p
+            .placements()
+            .iter()
+            .find(|q| q.id == id)
+            .and_then(|q| p.footprint(q));
+        let flatten = placement.ground == Ground::Flatten;
+        p.update_placement(placement).map_err(|e| e.to_string())?;
+        let mut changed = Vec::new();
+        if flatten {
+            if let Some(f) = p
+                .placements()
+                .iter()
+                .find(|q| q.id == id)
+                .and_then(|q| p.footprint(q))
+            {
+                changed.extend(tiles_around(f));
+            }
+            changed.extend(before.map(tiles_around).unwrap_or_default());
+        }
+        Ok(PlaceResult {
+            id,
+            info: info_of(p),
+            placements: placements_of(p),
+            changed,
+        })
+    })
+}
+
+#[tauri::command]
+fn remove_placement(state: State<'_, Shared>, id: u32) -> Result<Info, String> {
+    with_project(&state, |p| {
+        p.remove_placement(id).map_err(|e| e.to_string())?;
+        Ok(info_of(p))
+    })
+}
+
+/// A structure seen from above: width and depth (32-bit, little-endian), then one RGBA
+/// pixel per column.
+#[tauri::command]
+fn structure_top(
+    state: State<'_, Shared>,
+    name: String,
+    turn: u8,
+    mirror: bool,
+) -> Result<Response, String> {
+    with_project(&state, |p| {
+        let (w, d, pixels) = p
+            .structure_top(&name, turn, mirror)
+            .ok_or_else(|| format!("there is no structure called {name}"))?;
+        let mut out = Vec::with_capacity(8 + pixels.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&d.to_le_bytes());
+        out.extend_from_slice(&pixels);
+        Ok(Response::new(out))
+    })
+}
+
+/// The most structure blocks the 3D view is sent at once.
+const MAX_STRUCTURE_BLOCKS: usize = 300_000;
+
+/// Structure blocks in an area, for the 3D view: 16 bytes each, x, y and z (32-bit,
+/// little-endian), then red, green, blue and 255, or 128 for blocks light shows through.
+#[tauri::command]
+fn structure_blocks(
+    state: State<'_, Shared>,
+    x0: i32,
+    z0: i32,
+    w: usize,
+    h: usize,
+) -> Result<Response, String> {
+    if w * h > 4096 * 4096 {
+        return Err("too many columns asked for at once".into());
+    }
+    with_project(&state, |p| {
+        let blocks = p
+            .structure_blocks_in(x0, z0, w, h)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(blocks.len().min(MAX_STRUCTURE_BLOCKS) * 16);
+        for (x, y, z, block) in blocks.into_iter().take(MAX_STRUCTURE_BLOCKS) {
+            let (rgb, clear) = project::colours::block_colour(&block);
+            out.extend_from_slice(&x.to_le_bytes());
+            out.extend_from_slice(&y.to_le_bytes());
+            out.extend_from_slice(&z.to_le_bytes());
+            out.extend_from_slice(&rgb);
+            out.push(if clear { 128 } else { 255 });
+        }
+        Ok(Response::new(out))
+    })
+}
+
 #[derive(Deserialize)]
 struct ErodeRequest {
     /// The columns to erode: x0, z0, x1, z1, corners included.
@@ -849,6 +1043,7 @@ struct ExportReport {
     snow: usize,
     trees: usize,
     plants: usize,
+    structures: usize,
     spawn: [i32; 3],
     seconds: f32,
 }
@@ -885,6 +1080,7 @@ async fn export_world(
             snow: report.percent(report.snow),
             trees: report.trees,
             plants: report.plants,
+            structures: report.structures,
             spawn: [x, y, z],
             seconds: start.elapsed().as_secs_f32(),
         })
@@ -953,6 +1149,15 @@ pub fn run() {
             redo,
             export_world,
             game_modes,
+            import_structure,
+            structures,
+            remove_structure,
+            placements,
+            place_structure,
+            update_placement,
+            remove_placement,
+            structure_top,
+            structure_blocks,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bedrock Painter");

@@ -47,8 +47,8 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 28. [x] Thermal erosion
 
 ## Phase 8: Structures
-29. [ ] `.mcstructure` reader
-30. [ ] Placement with ground snapping and flattening
+29. [x] `.mcstructure` reader
+30. [x] Placement with ground snapping and flattening
 
 ## Phase 9: Your add-on
 31. [ ] Custom blocks from a behavior pack

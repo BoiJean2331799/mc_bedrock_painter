@@ -123,6 +123,10 @@ pub struct Report {
     pub highest: i32,
     pub snow_line: i32,
     pub spawn: (i32, i32, i32),
+    /// Structures written over the terrain, and their blocks. Set by the caller that
+    /// writes them; the terrain itself places none.
+    pub structures: usize,
+    pub structure_blocks: usize,
 }
 
 impl Report {
@@ -195,6 +199,16 @@ impl Grid {
     fn index(&self, px: i32, pz: i32) -> Option<usize> {
         (px >= 0 && pz >= 0 && px < self.width as i32 && pz < self.height as i32)
             .then(|| pz as usize * self.width + px as usize)
+    }
+
+    /// The index of a column by its world x and z, `None` outside the grid.
+    pub fn index_at(&self, x: i32, z: i32) -> Option<usize> {
+        self.index(x - self.x0, z - self.z0)
+    }
+
+    /// The top block of a column by its world x and z; `None` outside the grid or for void.
+    pub fn top_at(&self, x: i32, z: i32) -> Option<i32> {
+        self.at(x - self.x0, z - self.z0)
     }
 
     /// A painted layer's value at a column, 0 outside the grid or when nothing is painted.

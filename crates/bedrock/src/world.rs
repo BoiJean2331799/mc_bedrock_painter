@@ -251,6 +251,10 @@ pub enum SaveError {
     /// The target already exists; we never write over something.
     Exists(PathBuf),
     Empty,
+    /// The folder to update isn't a Bedrock world (no `level.dat` and `db`).
+    NotAWorld(PathBuf),
+    /// The world is open in the game or on a server, which holds its database.
+    InUse(PathBuf),
 }
 
 impl fmt::Display for SaveError {
@@ -260,6 +264,16 @@ impl fmt::Display for SaveError {
             SaveError::Database(e) => write!(f, "LevelDB error: {e}"),
             SaveError::Exists(p) => write!(f, "{} already exists; pick a new name", p.display()),
             SaveError::Empty => write!(f, "the world has no blocks"),
+            SaveError::NotAWorld(p) => write!(
+                f,
+                "{} isn't a Bedrock world folder (it needs level.dat and a db folder)",
+                p.display()
+            ),
+            SaveError::InUse(p) => write!(
+                f,
+                "{} is open in the game or on a server; close the world or stop the server first",
+                p.display()
+            ),
         }
     }
 }
@@ -289,7 +303,7 @@ pub struct World {
     pub packs: Vec<crate::pack::WorldPack>,
     registry: Vec<Block>,
     ids: HashMap<String, u16>,
-    chunks: BTreeMap<(i32, i32), Chunk>,
+    pub(crate) chunks: BTreeMap<(i32, i32), Chunk>,
 }
 
 impl World {
@@ -447,7 +461,7 @@ impl World {
     }
 
     /// Every LevelDB record of one chunk.
-    fn chunk_records(&self, cx: i32, cz: i32, chunk: &Chunk) -> Vec<(Vec<u8>, Vec<u8>)> {
+    pub(crate) fn chunk_records(&self, cx: i32, cz: i32, chunk: &Chunk) -> Vec<(Vec<u8>, Vec<u8>)> {
         let ow = Dimension::Overworld;
         let mut records = vec![
             (
@@ -646,18 +660,56 @@ impl World {
             level_dat::to_file_bytes(&self.settings()),
         )?;
         fs::write(dir.join("levelname.txt"), self.name.as_bytes())?;
-        self.write_packs(dir)?;
+        let packs = self.write_packs(dir, &[])?;
+        let hashes = chunks
+            .par_iter()
+            .map(|&(&(cx, cz), chunk)| {
+                (
+                    (cx, cz),
+                    crate::update::chunk_hash(&self.chunk_records(cx, cz, chunk)),
+                )
+            })
+            .collect();
+        crate::update::Record {
+            chunks: hashes,
+            packs,
+        }
+        .write(dir)?;
         Ok(())
     }
 
-    /// Writes the add-on packs and the files that turn them on. Two packs that would get
-    /// the same folder name get a number after it.
-    fn write_packs(&self, dir: &Path) -> Result<(), SaveError> {
+    /// Writes the add-on packs and the files that turn them on, and returns the folders
+    /// written. Two packs that would get the same folder name get a number after it.
+    /// `forget` lists pack uuids written by an earlier export: their entries leave the list
+    /// files. Entries for any other pack already turned on in the world stay.
+    pub(crate) fn write_packs(
+        &self,
+        dir: &Path,
+        forget: &[String],
+    ) -> Result<Vec<crate::update::PackFolder>, SaveError> {
         use crate::pack::{PackKind, folder_name, list_json, safe_path};
+        let mut written = Vec::new();
         for kind in [PackKind::Behavior, PackKind::Resource] {
             let packs: Vec<&crate::pack::WorldPack> =
                 self.packs.iter().filter(|p| p.kind == kind).collect();
-            if packs.is_empty() {
+            let list = dir.join(kind.list_file());
+            // Packs someone turned on for this world in the game or by hand.
+            let ours: Vec<&str> = packs
+                .iter()
+                .map(|p| p.uuid.as_str())
+                .chain(forget.iter().map(String::as_str))
+                .collect();
+            let others: Vec<String> = fs::read_to_string(&list)
+                .map(|text| crate::pack::list_entries(&text))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(uuid, _)| !ours.iter().any(|o| o.eq_ignore_ascii_case(uuid)))
+                .map(|(_, raw)| raw)
+                .collect();
+            if packs.is_empty() && others.is_empty() {
+                if list.exists() {
+                    fs::remove_file(&list)?;
+                }
                 continue;
             }
             let mut used = std::collections::HashSet::new();
@@ -669,7 +721,7 @@ impl World {
                 ));
                 let mut name = base.clone();
                 let mut n = 2;
-                while !used.insert(name.clone()) {
+                while !used.insert(name.clone()) || dir.join(kind.folder()).join(&name).exists() {
                     name = format!("{base}_{n}");
                     n += 1;
                 }
@@ -684,10 +736,15 @@ impl World {
                     }
                     fs::write(target, bytes)?;
                 }
+                written.push(crate::update::PackFolder {
+                    kind,
+                    folder: name,
+                    uuid: pack.uuid.clone(),
+                });
             }
-            fs::write(dir.join(kind.list_file()), list_json(&packs))?;
+            fs::write(&list, list_json(&packs, &others))?;
         }
-        Ok(())
+        Ok(written)
     }
 
     /// Saves the world as a `.mcworld` file, which the game imports when opened.

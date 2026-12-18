@@ -5,6 +5,7 @@ use bedrock::world::{MAX_Y, MIN_Y, biomes};
 use bedrock::{Block, Chunk, GameMode, World};
 use rayon::prelude::*;
 
+use crate::caves::{Amounts, Cave, CaveSettings, Fill};
 use crate::heightmap::Heightmap;
 use crate::paint::{self, BIOMES, Feature, TERRAINS, TREE_REACH};
 use crate::surface::{Ground, Palette, Rules, SOIL_DEPTH, build_column};
@@ -26,6 +27,8 @@ pub struct Settings {
     /// sea to `max_y`.
     pub snow_line: Option<i32>,
     pub game_mode: GameMode,
+    /// How painted caves are carved.
+    pub caves: CaveSettings,
 }
 
 impl Default for Settings {
@@ -38,6 +41,7 @@ impl Default for Settings {
             sea_level: 62,
             snow_line: None,
             game_mode: GameMode::Creative,
+            caves: CaveSettings::default(),
         }
     }
 }
@@ -129,6 +133,9 @@ pub struct Report {
     pub structure_blocks: usize,
     /// Add-on packs written into the world. Set by the caller, like `structures`.
     pub packs: usize,
+    /// Blocks carved out by cave layers, and how many of them are lava.
+    pub cave_blocks: usize,
+    pub lava_blocks: usize,
 }
 
 impl Report {
@@ -153,6 +160,8 @@ impl Report {
         self.painted += other.painted;
         self.trees += other.trees;
         self.plants += other.plants;
+        self.cave_blocks += other.cave_blocks;
+        self.lava_blocks += other.lava_blocks;
         self
     }
 
@@ -182,6 +191,8 @@ pub struct Grid {
     /// Top blocks of ground types beyond [`TERRAINS`], such as add-on blocks: painted value
     /// `TERRAINS.len() + 1 + i` puts `custom_tops[i]` on top and leaves the soil under it.
     pub custom_tops: Vec<Block>,
+    /// How much of each kind of cave each column has, 0 to 255 (see [`crate::caves`]).
+    pub caves: Vec<(Cave, Vec<u8>)>,
 }
 
 impl Grid {
@@ -288,6 +299,31 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
         .iter()
         .find(|(f, _)| *f == Feature::Plants)
         .map(|(_, d)| d.as_slice());
+    // Caves: what each column has, and whether it or a neighbour is under the sea.
+    let lava = world.id(&bedrock::blocks::lava());
+    let any_caves = !grid.caves.is_empty() || settings.caves.everywhere[..3].iter().any(|&e| e > 0);
+    let cave_at = |px: i32, pz: i32, top: i32| -> (Amounts, bool) {
+        let i = grid.index(px, pz);
+        let mut painted = [0u8; 4];
+        for (kind, layer) in &grid.caves {
+            painted[Cave::ALL.iter().position(|k| k == kind).unwrap_or(0)] = Grid::value(layer, i);
+        }
+        let wet = top < settings.sea_level
+            || [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+                grid.at(px + dx, pz + dz)
+                    .is_some_and(|t| t < settings.sea_level)
+            });
+        (settings.caves.amounts(painted), wet)
+    };
+    // Whether a column's top is carved away, so no tree or plant stands on it.
+    let opened = |px: i32, pz: i32, top: i32| {
+        any_caves && {
+            let (amounts, wet) = cave_at(px, pz, top);
+            settings
+                .caves
+                .opens_top(px + x0, pz + z0, top, amounts, wet)
+        }
+    };
     let built: Vec<(i32, i32, Chunk, Report)> = positions
         .par_iter()
         .filter_map(|&(cx, cz)| {
@@ -336,6 +372,29 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
                         grassy[(lx + lz * 16) as usize] = ground == Ground::Grass;
                     }
                     report.add(ground);
+                    if any_caves {
+                        let (amounts, wet) = cave_at(px, pz, top);
+                        let (ux, uz) = (lx as usize, lz as usize);
+                        settings.caves.carve_column(
+                            cx * 16 + lx,
+                            cz * 16 + lz,
+                            top,
+                            amounts,
+                            wet,
+                            |y, fill| {
+                                report.cave_blocks += 1;
+                                if fill == Fill::Lava {
+                                    report.lava_blocks += 1;
+                                    chunk.set(ux, y, uz, lava);
+                                } else {
+                                    chunk.set(ux, y, uz, 0);
+                                }
+                            },
+                        );
+                        if chunk.get(ux, top, uz) == 0 {
+                            grassy[(lx + lz * 16) as usize] = false;
+                        }
+                    }
                 }
             }
             if report.columns == 0 {
@@ -381,7 +440,7 @@ pub fn generate_grid(grid: &Grid, settings: &Settings) -> Result<(World, Report)
                         let Some((top, _)) = ground_at(px, pz) else {
                             continue;
                         };
-                        if top < settings.sea_level {
+                        if top < settings.sea_level || opened(px, pz, top) {
                             continue;
                         }
                         let (log, leaves) = painted.log_and_leaves(*feature);

@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 
 use bedrock::{GameMode, World};
 use serde::{Deserialize, Serialize};
+use terrain::caves::Cave;
 use terrain::paint::Feature;
 use terrain::{Grid, Heightmap, Report};
 
@@ -116,6 +117,9 @@ pub struct Settings {
     pub snow_line: Option<i32>,
     #[serde(default)]
     pub game_mode: Mode,
+    /// How painted caves are carved. Projects from before caves get the defaults.
+    #[serde(default)]
+    pub caves: Caves,
 }
 
 impl Default for Settings {
@@ -125,6 +129,49 @@ impl Default for Settings {
             sea_level: 62,
             snow_line: None,
             game_mode: Mode::Creative,
+            caves: Caves::default(),
+        }
+    }
+}
+
+/// The cave settings as kept in the project file (see [`terrain::caves::CaveSettings`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Caves {
+    pub seed: u32,
+    pub lowest: i32,
+    pub cover: i32,
+    pub lava_below: i32,
+    pub everywhere: [u8; 4],
+}
+
+impl Default for Caves {
+    fn default() -> Self {
+        Caves::from(&terrain::caves::CaveSettings::default())
+    }
+}
+
+impl From<&terrain::caves::CaveSettings> for Caves {
+    fn from(c: &terrain::caves::CaveSettings) -> Self {
+        Caves {
+            seed: c.seed,
+            lowest: c.lowest,
+            cover: c.cover,
+            lava_below: c.lava_below,
+            everywhere: c.everywhere,
+        }
+    }
+}
+
+impl From<&Caves> for terrain::caves::CaveSettings {
+    fn from(c: &Caves) -> Self {
+        use bedrock::world::{MAX_Y, MIN_Y};
+        terrain::caves::CaveSettings {
+            seed: c.seed,
+            lowest: c.lowest.clamp(MIN_Y + 2, MAX_Y),
+            cover: c.cover.clamp(0, 64),
+            lava_below: c.lava_below.clamp(MIN_Y, MAX_Y),
+            everywhere: c.everywhere,
         }
     }
 }
@@ -279,6 +326,7 @@ impl Project {
                 GameMode::Creative => Mode::Creative,
                 GameMode::Adventure => Mode::Adventure,
             },
+            caves: Caves::from(&import.caves),
         });
         let heights = import.exact_heights(map);
         // The same placement as Grid::centred: the middle of the image on x = 0, z = 0.
@@ -727,6 +775,10 @@ impl Project {
             .into_iter()
             .filter_map(|f| named(f.name()).map(|l| (f, l)))
             .collect();
+        let mut caves: Vec<(Cave, (LayerId, Vec<u8>))> = Cave::ALL
+            .into_iter()
+            .filter_map(|c| named(c.name()).map(|l| (c, l)))
+            .collect();
         for key in keys {
             let Some(tile) = self.tile(key)? else {
                 continue;
@@ -743,6 +795,7 @@ impl Project {
                         .iter_mut()
                         .chain(biome.iter_mut())
                         .chain(features.iter_mut().map(|(_, l)| l))
+                        .chain(caves.iter_mut().map(|(_, l)| l))
                     {
                         values[i] = tile.layer(*id, lx, lz);
                     }
@@ -758,6 +811,7 @@ impl Project {
             terrain: terrain.map(|(_, v)| v).unwrap_or_default(),
             biome: biome.map(|(_, v)| v).unwrap_or_default(),
             features: features.into_iter().map(|(f, (_, v))| (f, v)).collect(),
+            caves: caves.into_iter().map(|(c, (_, v))| (c, v)).collect(),
             custom_tops: (0..self.ground_blocks.len())
                 .map(|i| self.ground_block(i))
                 .collect(),

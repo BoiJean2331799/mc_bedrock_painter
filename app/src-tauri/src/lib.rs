@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::Response;
 use terrain::Heightmap;
+use terrain::caves::Cave;
 use terrain::erode::{Hydraulic, Thermal, talus_for_angle};
 use terrain::paint::{BIOMES, Feature, TERRAINS};
 
@@ -175,6 +176,7 @@ async fn new_from_heightmap(
             sea_level: options.sea_level,
             snow_line: options.snow_line,
             game_mode: bedrock::GameMode::Creative,
+            ..terrain::Settings::default()
         };
         let project = Project::from_heightmap(&map, &settings).map_err(|e| e.to_string())?;
         let info = info_of(&project);
@@ -356,6 +358,8 @@ struct Palettes {
     terrains: Vec<Swatch>,
     biomes: Vec<Swatch>,
     features: Vec<FeatureSwatch>,
+    /// Kinds of cave, painted by `id`.
+    caves: Vec<FeatureSwatch>,
     /// Ground codes from the `surface` command at or above this are painted ground types.
     painted_code: u8,
     /// How many of the ground types at the end of `terrains` come from add-ons.
@@ -409,6 +413,15 @@ fn palettes(state: State<'_, Shared>) -> Palettes {
                 id: f as u8,
                 name: f.name(),
                 colour: f.colour(),
+            })
+            .collect(),
+        caves: Cave::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| FeatureSwatch {
+                id: i as u8,
+                name: c.name(),
+                colour: c.colour(),
             })
             .collect(),
         painted_code: project::preview::PAINTED,
@@ -473,6 +486,11 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
                     *Feature::ALL
                         .get(d.value as usize)
                         .ok_or("unknown tree or plant")?,
+                ),
+                "cave" => Paint::Cave(
+                    *Cave::ALL
+                        .get(d.value as usize)
+                        .ok_or("unknown kind of cave")?,
                 ),
                 other => return Err(format!("unknown layer {other}")),
             };
@@ -1096,6 +1114,8 @@ struct ExportReport {
     plants: usize,
     structures: usize,
     packs: usize,
+    cave_blocks: usize,
+    lava_blocks: usize,
     spawn: [i32; 3],
     seconds: f32,
 }
@@ -1134,7 +1154,41 @@ async fn export_world(
             plants: report.plants,
             structures: report.structures,
             packs: report.packs,
+            cave_blocks: report.cave_blocks,
+            lava_blocks: report.lava_blocks,
             spawn: [x, y, z],
+            seconds: start.elapsed().as_secs_f32(),
+        })
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct UpdateReport {
+    chunks: usize,
+    written: usize,
+    removed: usize,
+    had_record: bool,
+    packs: usize,
+    seconds: f32,
+}
+
+/// Updates a world folder exported earlier, rewriting only the chunks that changed.
+#[tauri::command]
+async fn update_world(state: State<'_, Shared>, path: String) -> Result<UpdateReport, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let start = std::time::Instant::now();
+        let (world, report) = with_project(&state, |p| p.to_world().map_err(|e| e.to_string()))?;
+        let update = world
+            .update_folder(&PathBuf::from(path))
+            .map_err(|e| e.to_string())?;
+        Ok(UpdateReport {
+            chunks: update.chunks,
+            written: update.written,
+            removed: update.removed,
+            had_record: update.had_record,
+            packs: report.packs,
             seconds: start.elapsed().as_secs_f32(),
         })
     })
@@ -1201,6 +1255,7 @@ pub fn run() {
             undo,
             redo,
             export_world,
+            update_world,
             game_modes,
             import_structure,
             structures,

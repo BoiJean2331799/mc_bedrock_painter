@@ -43,6 +43,14 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      animals spawn. Tick **Show painted biomes on the map** to see them.
    - **Trees** paints oak, birch, spruce, jungle, acacia, dark oak or cherry trees, or grass and
      flowers. Each stroke adds more; the dots on the map are the exact trees the world gets.
+   - **Caves** (or C) paints caves under the ground: **Caves** are winding tunnels,
+     **Caverns** big open rooms, **Chasms** deep cracks that open at the surface, and
+     **Overhangs** hollow out the ground under a thin roof, for cliffs and ledges. Each stroke
+     adds more, and the map shows striped areas where caves go. **Cave settings…** sets the
+     deepest y, how many blocks of ground stay over them (0 lets them break through), where
+     lava fills the bottom, a pattern number (another number gives other caves in the same
+     places), and how many caves, caverns and chasms go under the whole map. Nothing opens up
+     next to the sea, so it can't drain in.
    - Pick from the list under the tools. Tick **Erase** (or press X) to remove what you picked.
    - **Brush shape** works for every tool. Pick round, square or one of eight picture brushes
      (mountain, mountain range, crater, hills, plateau, rocks, dunes, spots). Round and square
@@ -81,6 +89,10 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    128 × 128 blocks around the middle as Minecraft-style blocks (flat colours, no textures).
 8. **Save** writes a `.bpaint` project. **Export world** writes a `.mcworld` file or a world
    folder for a server, with the world name, game mode, sea level and snow line.
+   **Update a world folder** goes back to a world folder you exported before (a server's
+   world, or one in the game's `minecraftWorlds` folder) and rewrites only the chunks you
+   changed since, so what players built everywhere else stays. Close the world or stop the
+   server first.
 
 | Keys | |
 | --- | --- |
@@ -89,6 +101,7 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 | Ctrl/Cmd + N, O, E | New, open, export |
 | 1 to 5 | Raise, lower, smooth, flatten, noise |
 | 6, 7, 8, 9, 0 | Ground, biome, trees, erode, structures |
+| C | Caves |
 | R | Erode a whole area |
 | X | Erase on or off |
 | [ and ] | Smaller or bigger brush |
@@ -182,7 +195,12 @@ export it.
 cargo run --release -p bpaint -- project new island.bpaint --from island.png --name "Painter Island"
 cargo run --release -p bpaint -- project info island.bpaint
 cargo run --release -p bpaint -- project export island.bpaint --mcworld island.mcworld
+cargo run --release -p bpaint -- project update island.bpaint "worlds/Painter Island"
 ```
+
+`project update` rewrites only the chunks that changed since that folder was exported (every
+export leaves a `bedrock_painter.txt` in the world with a fingerprint of each chunk). Chunks
+players built in stay as they are, unless you painted over them.
 
 `project new` takes the same options as `import`. Exporting a project builds exactly the same
 blocks as importing the heightmap directly.

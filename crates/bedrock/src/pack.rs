@@ -57,8 +57,9 @@ pub fn folder_name(name: &str) -> String {
     if out.is_empty() { "pack".into() } else { out }
 }
 
-/// The text of `world_behavior_packs.json` or `world_resource_packs.json` for these packs.
-pub fn list_json(packs: &[&WorldPack]) -> String {
+/// The text of `world_behavior_packs.json` or `world_resource_packs.json` for these packs,
+/// followed by `others`: entries already in the world's list, kept as they were written.
+pub fn list_json(packs: &[&WorldPack], others: &[String]) -> String {
     let entries: Vec<String> = packs
         .iter()
         .map(|p| {
@@ -70,8 +71,61 @@ pub fn list_json(packs: &[&WorldPack]) -> String {
                 p.version[2]
             )
         })
+        .chain(others.iter().map(|raw| format!("  {}", raw.trim())))
         .collect();
     format!("[\n{}\n]\n", entries.join(",\n"))
+}
+
+/// The entries of a world's pack list file, each as its pack uuid and its raw text, so an
+/// update can keep packs someone else turned on. Only the top-level `{...}` objects are
+/// read; a file that isn't a list gives nothing.
+pub fn list_entries(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let (mut depth, mut start, mut in_string, mut escaped) = (0usize, None, false, false);
+    for (i, c) in text.char_indices() {
+        if in_string {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(s) = start.take()
+                {
+                    let raw = &text[s..=i];
+                    if let Some(uuid) = string_after(raw, "\"pack_id\"") {
+                        out.push((uuid, raw.to_string()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The first quoted string after `key` and its colon.
+fn string_after(text: &str, key: &str) -> Option<String> {
+    let rest = &text[text.find(key)? + key.len()..];
+    let rest = rest
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_string())
 }
 
 fn json_escape(s: &str) -> String {
@@ -112,10 +166,20 @@ mod tests {
             files: vec![],
         };
         assert_eq!(
-            list_json(&[&p]),
+            list_json(&[&p], &[]),
             "[\n  { \"pack_id\": \"9554c670-6273-461d-b821-e3512479b5a7\", \"version\": [0, 21, 0] }\n]\n"
         );
-        assert_eq!(list_json(&[]), "[\n\n]\n");
+        assert_eq!(list_json(&[], &[]), "[\n\n]\n");
+        let entries = list_entries(
+            "[ {\"pack_id\" : \"aaa\", \"version\": [1,0,0]}, // note\n {\"version\":[2,0,0], \"pack_id\": \"b}b\"} ]",
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].0, "aaa");
+        assert_eq!(entries[1].0, "b}b");
+        assert_eq!(
+            list_json(&[&p], &[entries[1].1.clone()]),
+            "[\n  { \"pack_id\": \"9554c670-6273-461d-b821-e3512479b5a7\", \"version\": [0, 21, 0] },\n  {\"version\":[2,0,0], \"pack_id\": \"b}b\"}\n]\n"
+        );
     }
 
     #[test]

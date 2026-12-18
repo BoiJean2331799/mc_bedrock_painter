@@ -105,6 +105,7 @@ main.with-3d { grid-template-columns: 220px 1fr 1fr; }
 .row-field[hidden] { display: none; }
 .row-field select { flex: 1; max-width: 130px; }
 .slider span { display: flex; justify-content: space-between; color: var(--muted); }
+.slider span span { display: inline; }
 .slider input { width: 100%; accent-color: var(--accent); }
 .hint { color: var(--muted); font-size: 12px; line-height: 1.45; }
 
@@ -156,7 +157,7 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
   padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg); font-size: 14px;
 }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
 .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
 .error { color: var(--error); min-height: 1em; margin: 6px 0 0; }

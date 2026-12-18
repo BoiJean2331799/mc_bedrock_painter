@@ -12,7 +12,9 @@
 //!   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
 //!   bpaint project info FILE.bpaint
 //!   bpaint project export FILE.bpaint [--out DIR | --mcworld FILE]
-//!       Makes, describes and exports painter projects (the app's own file).
+//!   bpaint project update FILE.bpaint WORLD_FOLDER
+//!       Makes, describes and exports painter projects (the app's own file). `update`
+//!       rewrites only the chunks that changed since the world was last exported.
 //!   bpaint check DIR
 //!       Reads a world folder back and prints what it holds.
 
@@ -56,6 +58,7 @@ const USAGE: &str = "usage:
   bpaint project new FILE.bpaint --from HEIGHTMAP.png [import options]
   bpaint project info FILE.bpaint
   bpaint project export FILE.bpaint [--out DIR | --mcworld FILE]
+  bpaint project update FILE.bpaint WORLD_FOLDER
   bpaint check DIR";
 
 /// Reads `--flag value` pairs.
@@ -192,6 +195,7 @@ fn prepare_import(args: &[String]) -> Result<(Heightmap, Settings), String> {
         } else {
             GameMode::Creative
         },
+        ..defaults
     };
     Ok((map, settings))
 }
@@ -240,6 +244,7 @@ fn project_command(args: &[String]) -> Result<(), String> {
         Some("new") => project_new(&args[1..]),
         Some("info") => project_info(&args[1..]),
         Some("export") => project_export(&args[1..]),
+        Some("update") => project_update(&args[1..]),
         _ => Err(format!("unknown project command\n{USAGE}")),
     }
 }
@@ -324,6 +329,32 @@ fn project_export(args: &[String]) -> Result<(), String> {
     );
     print_report(&report);
     save(&world, args, "exported_world")
+}
+
+fn project_update(args: &[String]) -> Result<(), String> {
+    let (_, mut project) = open_project(args)?;
+    let folder = args
+        .iter()
+        .filter(|a| !a.starts_with("--"))
+        .nth(1)
+        .ok_or("give the world folder to update")?;
+    let start = std::time::Instant::now();
+    let (world, report) = project.to_world().map_err(|e| e.to_string())?;
+    print_report(&report);
+    let update = world
+        .update_folder(&PathBuf::from(folder))
+        .map_err(|e| e.to_string())?;
+    if !update.had_record {
+        println!("  No record of an earlier export, so every chunk was written.");
+    }
+    println!(
+        "Updated {folder}: {} of {} chunks written, {} removed, in {:.1}s",
+        update.written,
+        update.chunks,
+        update.removed,
+        start.elapsed().as_secs_f32()
+    );
+    Ok(())
 }
 
 fn island(args: &[String]) -> Result<(), String> {

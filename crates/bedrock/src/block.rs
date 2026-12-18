@@ -119,6 +119,10 @@ pub mod blocks {
     pub fn water() -> Block {
         Block::new("water").with("liquid_depth", Tag::Int(0))
     }
+    /// Still lava.
+    pub fn lava() -> Block {
+        Block::new("lava").with("liquid_depth", Tag::Int(0))
+    }
 }
 
 #[cfg(test)]

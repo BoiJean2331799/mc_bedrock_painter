@@ -32,6 +32,7 @@ impl Project {
             sea_level: self.settings.sea_level,
             snow_line: self.settings.snow_line,
             game_mode: self.settings.game_mode.into(),
+            caves: (&self.settings.caves).into(),
             ..terrain::Settings::default()
         }
     }

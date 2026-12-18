@@ -12,15 +12,27 @@ export type Tool =
   | "ground"
   | "biome"
   | "trees"
+  | "caves"
   | "structure";
 /** Tools that paint a layer instead of shaping the ground. */
-export type PaintTool = "ground" | "biome" | "trees";
+export type PaintTool = "ground" | "biome" | "trees" | "caves";
+
+/** How painted caves are carved (see terrain::caves::CaveSettings). */
+export interface Caves {
+  seed: number;
+  lowest: number;
+  cover: number;
+  lava_below: number;
+  /** Caves, caverns, chasms and overhangs under the whole map, 0 to 255 (overhangs unused). */
+  everywhere: [number, number, number, number];
+}
 
 export interface Settings {
   name: string;
   sea_level: number;
   snow_line: number | null;
   game_mode: Mode;
+  caves: Caves;
 }
 
 export interface Info {
@@ -84,7 +96,7 @@ export interface Dab {
 }
 
 export interface PaintDab {
-  layer: "terrain" | "biome" | "feature";
+  layer: "terrain" | "biome" | "feature" | "cave";
   /** The ground type or biome (1-based), or the tree or plant id. */
   value: number;
   x: number;
@@ -117,6 +129,7 @@ export interface Palettes {
   terrains: Swatch[];
   biomes: Swatch[];
   features: (Swatch & { id: number })[];
+  caves: (Swatch & { id: number })[];
   /** Ground codes from `surface` at or above this are painted ground types. */
   painted_code: number;
   /** How many ground types at the end of `terrains` come from add-ons. */
@@ -144,7 +157,19 @@ export interface ExportReport {
   plants: number;
   structures: number;
   packs: number;
+  cave_blocks: number;
+  lava_blocks: number;
   spawn: [number, number, number];
+  seconds: number;
+}
+
+export interface UpdateReport {
+  chunks: number;
+  written: number;
+  removed: number;
+  /** Whether the world had a record of an earlier export; without one every chunk is written. */
+  had_record: boolean;
+  packs: number;
   seconds: number;
 }
 
@@ -243,6 +268,7 @@ export const api = {
   addAddon: (path: string) => invoke<string[]>("add_addon", { path }),
   removePack: (index: number) => invoke<Info>("remove_pack", { index }),
   exportWorld: (path: string, folder: boolean) => invoke<ExportReport>("export_world", { path, folder }),
+  updateWorld: (path: string) => invoke<UpdateReport>("update_world", { path }),
 };
 
 /** The text of an error from the Rust side. */

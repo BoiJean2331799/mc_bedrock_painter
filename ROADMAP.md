@@ -56,8 +56,8 @@ Steps marked (you) need a real server or console. Tasks 1 to 23 are the first us
 33. [ ] (you) Test the RPG world with the spell add-on
 
 ## Phase 10: Big maps and polish
-34. [ ] Re-export only changed chunks
-35. [ ] Cave and overhang volume layers
+34. [x] Re-export only changed chunks
+35. [x] Cave and overhang volume layers
 36. [ ] Signed installers for Windows and Mac (unsigned builds come from CI since phase 4)
 
 ## Backlog: ideas for later
@@ -89,7 +89,9 @@ Ideas suggested while building, worked on after the phases above.
   parts, and keeping them away from the sea so it doesn't drain in. The 3D view shows them where
   it shows blocks. Bedrock only makes its own caves in chunks it generates, so a painted world
   has none today. Fits with task 35 (cave and overhang volume layers), which sculpts caves by
-  hand. (Suggested Dec 17, 2026)
+  hand. (Suggested Dec 17, 2026) **Done with task 35:** Caves, Caverns, Chasms and Overhangs
+  layers, cave settings, lava, under-the-whole-map amounts. Water in caves and showing caves in
+  the 3D view are still to do.
 - Density control and scattered objects: a Density setting for the Trees tool (and any layer
   painted the same way), so a stroke paints up to the amount you pick (sparse woods, thick
   forest) instead of always building up to full, and a higher top end for jungles. Plus a

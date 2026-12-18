@@ -2,6 +2,7 @@
 //! lit from the north-west, so slopes stand out. Water is blue, darker where deeper; land
 //! goes from sand through green and brown to grey rock and white snow.
 
+use terrain::caves::Cave;
 use terrain::paint::{BIOMES, Feature};
 
 use crate::paint::{BIOME_LAYER, TERRAIN_LAYER};
@@ -100,6 +101,12 @@ impl Project {
             None
         };
         let plants = sample(self, self.layer_id(Feature::Plants.name()))?;
+        let mut caves = Vec::new();
+        for c in Cave::ALL {
+            if let Some(v) = sample(self, self.layer_id(c.name()))? {
+                caves.push((c, v));
+            }
+        }
         let tree_layers: Vec<(Feature, LayerId)> = Feature::ALL
             .into_iter()
             .filter(|&f| f != Feature::Plants)
@@ -203,6 +210,19 @@ impl Project {
                     } else {
                         lerp(c, crown, if flag { 0.7 } else { 0.4 })
                     };
+                }
+                // Caves show as a dark tint of their own colour, in a diagonal hatch so
+                // they read as under the ground; the most painted kind wins.
+                if let Some((cave, amount)) = caves
+                    .iter()
+                    .map(|(k, v)| (*k, v[j]))
+                    .max_by_key(|&(_, a)| a)
+                    .filter(|&(_, a)| a > 0)
+                {
+                    let (wx, wz) = (bx + px as i32 * step, bz + pz as i32 * step);
+                    let stripe = (wx + wz).rem_euclid(6 * step) < 3 * step;
+                    let k = amount as f32 / 255.0 * if stripe { 0.65 } else { 0.3 };
+                    c = lerp(c, cave.colour().map(f32::from), k);
                 }
                 if let Some(b) = biome
                     .as_ref()

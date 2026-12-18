@@ -140,6 +140,7 @@ fn save_open_and_load_tiles_only_when_used() {
         sea_level: 50,
         snow_line: Some(100),
         game_mode: Mode::Survival,
+        caves: Caves::default(),
     });
     let forest = p.add_layer("Forest");
     p.set_height(-300, 10, Some(66.25)).unwrap();
@@ -368,4 +369,101 @@ fn add_ons_are_kept_painted_and_attached() {
     back.remove_pack(0).unwrap();
     assert!(!back.ground_types()[0].present);
     assert_eq!(back.to_world().unwrap().0.packs.len(), 1);
+}
+
+#[test]
+fn updating_a_world_rewrites_only_what_was_painted() {
+    let mut p = Project::from_heightmap(&hill(128, 128), &whole_block_import()).unwrap();
+    let oak = p.add_layer(terrain::paint::Feature::Oak.name());
+    let plants = p.add_layer(terrain::paint::Feature::Plants.name());
+    for x in 0..128 {
+        for z in 0..128 {
+            p.set_layer(x, z, oak, 120).unwrap();
+            p.set_layer(x, z, plants, 200).unwrap();
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("bpaint-update-world-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let (world, _) = p.to_world().unwrap();
+    let chunks = world.chunk_count();
+    world.save_folder(&dir).unwrap();
+    // Built again unchanged, trees and plants included, nothing differs.
+    let report = p.to_world().unwrap().0.update_folder(&dir).unwrap();
+    assert_eq!(
+        report.written, 0,
+        "the same project must build the same chunks"
+    );
+    assert_eq!(report.chunks, chunks);
+    // Raise one corner: only the chunks there (and trees reaching over) are rewritten.
+    for x in 0..10 {
+        for z in 0..10 {
+            p.set_height(x, z, Some(100.0)).unwrap();
+        }
+    }
+    let report = p.to_world().unwrap().0.update_folder(&dir).unwrap();
+    assert!(
+        (1..=4).contains(&report.written),
+        "{} chunks written",
+        report.written
+    );
+    let found = bedrock::world::inspect(&dir).unwrap();
+    assert!(found.contains("Chunks"), "{found}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn painted_caves_are_carved_under_the_ground() {
+    let mut p = Project::flat(Settings::default(), 128, 128, 90.0).unwrap();
+    let tunnels = p.add_layer(Cave::Tunnels.name());
+    let chasms = p.add_layer(Cave::Chasms.name());
+    let overhangs = p.add_layer(Cave::Overhangs.name());
+    let oak = p.add_layer(Feature::Oak.name());
+    // The flat map runs from -64 to 63 each way.
+    for x in -64..64 {
+        for z in -64..64 {
+            p.set_layer(x, z, oak, 255).unwrap();
+            if x < 0 {
+                p.set_layer(x, z, tunnels, 255).unwrap();
+                p.set_layer(x, z, chasms, 255).unwrap();
+            } else if z < -48 {
+                p.set_layer(x, z, overhangs, 255).unwrap();
+            }
+        }
+    }
+    let (world, report) = p.to_world().unwrap();
+    assert!(report.cave_blocks > 10_000, "{}", report.cave_blocks);
+    assert!(report.lava_blocks > 0);
+    // Nothing is carved where no cave is painted, under the cover.
+    for x in 6..64 {
+        for z in -44..64 {
+            for y in -63..=90 {
+                assert_ne!(world.get(x, y, z), 0, "hole at {x} {y} {z}");
+            }
+        }
+    }
+    // Overhangs keep their roof: the top stays and a hollow is under it.
+    let roofed = (0..64)
+        .filter(|&x| world.get(x, 90, -56) != 0 && world.get(x, 80, -56) == 0)
+        .count();
+    assert!(roofed > 50, "{roofed}");
+    // Chasms open the top in places, and no tree stands over them.
+    let mut open = 0;
+    for x in -64..0 {
+        for z in -64..64 {
+            if world.get(x, 90, z) == 0 {
+                open += 1;
+                assert_eq!(world.get(x, 91, z), 0, "something stands over a chasm");
+            }
+        }
+    }
+    assert!(open > 20, "{open}");
+    // The pattern number moves the caves.
+    p.settings.caves.seed = 2;
+    assert_ne!(p.to_world().unwrap().1.cave_blocks, report.cave_blocks);
+    // Saved and opened again, the settings stay.
+    let path = temp("caves");
+    p.save(&path).unwrap();
+    let back = Project::open(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(back.settings.caves.seed, 2);
 }

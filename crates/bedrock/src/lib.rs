@@ -10,6 +10,7 @@
 //! - [`world`]: an in-memory world you fill with blocks and save
 //! - [`structure`]: `.mcstructure` files, read, turned and mirrored
 //! - [`pack`]: add-on packs written into a world
+//! - [`update`]: re-exporting into a world, rewriting only the chunks that changed
 //!
 //! The format details follow the Minecraft Wiki's "Bedrock Edition level format" page and
 //! Arnis (Apache-2.0, github.com/louis-e/arnis), whose Bedrock writer is tested in game.
@@ -22,10 +23,12 @@ pub mod nbt;
 pub mod pack;
 pub mod structure;
 pub mod subchunk;
+pub mod update;
 pub mod world;
 
 pub use block::{Block, blocks};
 pub use level_dat::GameMode;
 pub use pack::{PackKind, WorldPack};
 pub use structure::Structure;
+pub use update::UpdateReport;
 pub use world::{Chunk, SaveError, World};

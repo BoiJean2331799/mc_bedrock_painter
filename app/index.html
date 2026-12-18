@@ -43,10 +43,14 @@
           <button data-tool="ground" title="Paint ground types such as sand or stone (6)">Ground</button>
           <button data-tool="biome" title="Paint biomes (7)">Biome</button>
           <button data-tool="trees" title="Paint trees, grass and flowers (8)">Trees</button>
+          <button data-tool="caves" title="Paint caves, caverns, chasms and overhangs (C)">Caves</button>
         </div>
         <div id="paint-panel" hidden>
           <div class="swatches" id="swatches" role="listbox" aria-label="What to paint"></div>
           <label class="check"><input type="checkbox" id="erase" /> Erase (X)</label>
+          <div class="brush-actions" id="cave-actions" hidden>
+            <button id="cave-settings" title="Depth, lava, the pattern, and caves under the whole map">Cave settings…</button>
+          </div>
         </div>
         <h2>Structures</h2>
         <div class="tools" id="structure-tools">
@@ -230,6 +234,33 @@
       </form>
     </dialog>
 
+    <dialog id="caves-dialog">
+      <form method="dialog" id="caves-form">
+        <h2>Cave settings</h2>
+        <div class="grid">
+          <label class="field">Deepest caves at y <input name="lowest" type="number" min="-62" max="319" /></label>
+          <label class="field">Ground kept over them (blocks) <input name="cover" type="number" min="0" max="64" /></label>
+          <label class="field">Lava at or below y <input name="lava" type="number" min="-64" max="319" /></label>
+          <label class="field">Pattern number <input name="seed" type="number" min="0" max="4294967295" /></label>
+        </div>
+        <p class="hint">With 0 blocks kept, caves and caverns can break through the surface.
+          Nothing opens up next to the sea, so it can't drain in. Set lava to -64 for none.
+          A new pattern number gives different caves in the same places.</p>
+        <h3>Under the whole map, even where you haven't painted</h3>
+        <label class="slider"><span>Caves <span><output id="ev-0-out">0</output>%</span></span>
+          <input name="ev0" id="ev-0" type="range" min="0" max="100" value="0" /></label>
+        <label class="slider"><span>Caverns <span><output id="ev-1-out">0</output>%</span></span>
+          <input name="ev1" id="ev-1" type="range" min="0" max="100" value="0" /></label>
+        <label class="slider"><span>Chasms <span><output id="ev-2-out">0</output>%</span></span>
+          <input name="ev2" id="ev-2" type="range" min="0" max="100" value="0" /></label>
+        <p class="error" id="caves-error"></p>
+        <menu>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="ok" class="primary">Save</button>
+        </menu>
+      </form>
+    </dialog>
+
     <dialog id="export-dialog">
       <form method="dialog" id="export-form">
         <h2>Export a Bedrock world</h2>
@@ -248,11 +279,11 @@
             <select name="format">
               <option value="mcworld">.mcworld file</option>
               <option value="folder">World folder (for a server)</option>
+              <option value="update">Update a world folder</option>
             </select>
           </label>
         </div>
-        <p class="hint">A .mcworld file opens in Minecraft. A world folder goes in your server's
-          <code>worlds</code> folder.</p>
+        <p class="hint" id="export-hint"></p>
         <p class="error" id="export-error"></p>
         <menu>
           <button value="cancel" formnovalidate>Cancel</button>

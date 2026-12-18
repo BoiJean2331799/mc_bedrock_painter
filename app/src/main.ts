@@ -16,6 +16,7 @@ import {
   type PaintDab,
   type Palettes,
   type PaintTool,
+  type Caves,
   type Placement,
   type PlaceResult,
   type StructureInfo,
@@ -81,6 +82,7 @@ const TOOL_NAMES: Record<Tool, string> = {
   ground: "Paint ground",
   biome: "Paint biome",
   trees: "Paint trees",
+  caves: "Paint caves",
   structure: "Structures",
 };
 const TOOL_HINTS: Record<Tool, string> = {
@@ -93,16 +95,19 @@ const TOOL_HINTS: Record<Tool, string> = {
   ground: "Paints the top blocks. Pick a type above; the soil under it changes too.",
   biome: "Paints the biome, which sets grass and water colours, weather and which animals spawn.",
   trees: "Each stroke adds more. Dark dots on the map are the exact trees the world gets.",
+  caves:
+    "Each stroke adds more. Caves, caverns and chasms are carved under the ground when you export; " +
+    "overhangs leave a roof over a hollow, so paint them at the foot or edge of a cliff. Striped areas on the map have caves.",
   structure:
     "Click the map to place the picked structure. Click one to pick it, drag to move it. " +
     "Press , and . to turn it, M to mirror it, Delete to take it off.",
 };
-const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees"];
+const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees", "caves"];
 const isPaint = (t: Tool): t is PaintTool => (PAINT_TOOLS as Tool[]).includes(t);
 
 // What each paint tool puts down: a 1-based ground type or biome, or a tree or plant id.
 let palettes: Palettes | null = null;
-const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0 };
+const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0, caves: 0 };
 const eraseBox = $<HTMLInputElement>("erase");
 const showBiomes = $<HTMLInputElement>("show-biomes");
 
@@ -110,6 +115,7 @@ function swatchList(t: PaintTool) {
   if (!palettes) return [];
   if (t === "ground") return palettes.terrains.map((s, i) => ({ ...s, value: i + 1 }));
   if (t === "biome") return palettes.biomes.map((s, i) => ({ ...s, value: i + 1 }));
+  if (t === "caves") return palettes.caves.map((s) => ({ ...s, value: s.id }));
   return palettes.features.map((s) => ({ ...s, value: s.id }));
 }
 
@@ -167,6 +173,7 @@ function setTool(t: Tool) {
   });
   $("tool-hint").textContent = TOOL_HINTS[t];
   $("paint-panel").hidden = !isPaint(t);
+  $("cave-actions").hidden = t !== "caves";
   $("structure-panel").hidden = t !== "structure";
   $("brush-settings").hidden = t === "structure";
   if (t === "structure") {
@@ -322,6 +329,7 @@ function dabStrength(): number {
     case "smooth":
     case "erode":
     case "trees":
+    case "caves":
       return s; // share of the way to the average, rain, or full density
     default:
       return s * 0.5; // share of the way to the target
@@ -534,8 +542,25 @@ async function saveProject(choose: boolean): Promise<boolean> {
 const exportDialog = $<HTMLDialogElement>("export-dialog");
 const exportForm = $<HTMLFormElement>("export-form");
 
+const formatField = () => exportForm.elements.namedItem("format") as HTMLSelectElement;
+// The last world folder exported or updated, offered first when updating again.
+let lastWorldFolder: string | null = null;
+
+function showExportHint() {
+  const update = formatField().value === "update";
+  $("export-hint").innerHTML = update
+    ? "Pick a world folder you exported before, where it is now (your server's <code>worlds</code> folder or a copy). Only the chunks you changed since then are rewritten, so what players built everywhere else stays. The world keeps its own name and game mode. Close the world in the game or stop the server first."
+    : formatField().value === "folder"
+      ? "A world folder goes in your server's <code>worlds</code> folder."
+      : "A .mcworld file opens in Minecraft.";
+  const button = exportForm.querySelector<HTMLButtonElement>("button.primary");
+  if (button) button.textContent = update ? "Update…" : "Export…";
+}
+formatField().addEventListener("change", showExportHint);
+
 function exportWorld() {
   if (!info || busy) return;
+  showExportHint();
   const s = info.settings;
   (exportForm.elements.namedItem("name") as HTMLInputElement).value = s.name;
   (exportForm.elements.namedItem("mode") as HTMLSelectElement).value = s.game_mode;
@@ -550,8 +575,10 @@ exportForm.addEventListener("submit", async (e) => {
   const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
   if (submitter?.value !== "ok" || !info) return;
   e.preventDefault();
-  const folder = (exportForm.elements.namedItem("format") as HTMLSelectElement).value === "folder";
+  const format = formatField().value;
+  const folder = format === "folder";
   const settings = {
+    ...info.settings,
     name: text(exportForm, "name") || "My world",
     game_mode: (exportForm.elements.namedItem("mode") as HTMLSelectElement).value as Mode,
     sea_level: num(exportForm, "sea"),
@@ -561,6 +588,10 @@ exportForm.addEventListener("submit", async (e) => {
     update(await api.setSettings(settings));
   } catch (err) {
     $("export-error").textContent = errorText(err);
+    return;
+  }
+  if (format === "update") {
+    await updateWorld();
     return;
   }
   const safeName = settings.name.replace(/[\\/:*?"<>|]/g, "_");
@@ -577,6 +608,7 @@ exportForm.addEventListener("submit", async (e) => {
   const target = path;
   const report = await withBusy("Building the world…", () => api.exportWorld(target, folder));
   if (!report) return;
+  if (folder) lastWorldFolder = target;
   const [x, y, z] = report.spawn;
   await message(
     `Saved ${report.chunks.toLocaleString()} chunks in ${report.seconds.toFixed(1)} s.\n\n` +
@@ -591,9 +623,100 @@ exportForm.addEventListener("submit", async (e) => {
       (report.packs
         ? `${report.packs} add-on pack${report.packs === 1 ? "" : "s"} attached.\n`
         : "") +
+      (report.cave_blocks
+        ? `${report.cave_blocks.toLocaleString()} blocks carved into caves` +
+          (report.lava_blocks ? `, ${report.lava_blocks.toLocaleString()} of them lava` : "") +
+          ".\n"
+        : "") +
       `You'll start at ${x} ${y} ${z}.`,
     { title: "World exported", kind: "info" },
   );
+});
+
+async function updateWorld() {
+  const picked = await open({
+    title: "Pick the world folder to update",
+    directory: true,
+    defaultPath: lastWorldFolder ?? undefined,
+  });
+  if (typeof picked !== "string") return;
+  exportDialog.close();
+  map.invalidateAll();
+  const report = await withBusy("Building the world and comparing chunks…", () =>
+    api.updateWorld(picked),
+  );
+  if (!report) return;
+  lastWorldFolder = picked;
+  const chunks = report.chunks.toLocaleString();
+  const lines = [
+    report.written === 0 && report.removed === 0
+      ? `Nothing changed since the last export, so no chunks were rewritten (${report.seconds.toFixed(1)} s).`
+      : `Rewrote ${report.written.toLocaleString()} of ${chunks} chunks in ${report.seconds.toFixed(1)} s.`,
+  ];
+  if (report.removed)
+    lines.push(
+      `${report.removed.toLocaleString()} chunk${report.removed === 1 ? "" : "s"} no longer on your map ${report.removed === 1 ? "was" : "were"} taken out.`,
+    );
+  lines.push(
+    report.had_record
+      ? "Everything else in the world, including what players built in other chunks, was left as it was."
+      : "This world had no record of an export from Bedrock Painter, so every chunk of your map was written. Chunks the game made around it, and the world's settings, were kept.",
+  );
+  if (report.packs)
+    lines.push(`${report.packs} add-on pack${report.packs === 1 ? "" : "s"} updated in the world.`);
+  await message(lines.join("\n\n"), { title: "World updated", kind: "info" });
+}
+
+// ---- Cave settings ----
+
+const cavesDialog = $<HTMLDialogElement>("caves-dialog");
+const cavesForm = $<HTMLFormElement>("caves-form");
+const cavesField = (name: string) => cavesForm.elements.namedItem(name) as HTMLInputElement;
+for (const i of [0, 1, 2]) {
+  $<HTMLInputElement>(`ev-${i}`).addEventListener("input", (e) => {
+    $(`ev-${i}-out`).textContent = (e.target as HTMLInputElement).value;
+  });
+}
+
+function openCaveSettings() {
+  if (!info || busy) return;
+  const c = info.settings.caves;
+  cavesField("lowest").value = String(c.lowest);
+  cavesField("cover").value = String(c.cover);
+  cavesField("lava").value = String(c.lava_below);
+  cavesField("seed").value = String(c.seed);
+  for (const i of [0, 1, 2]) {
+    const pct = String(Math.round((c.everywhere[i] / 255) * 100));
+    cavesField(`ev${i}`).value = pct;
+    $(`ev-${i}-out`).textContent = pct;
+  }
+  $("caves-error").textContent = "";
+  cavesDialog.showModal();
+}
+$("cave-settings").addEventListener("click", openCaveSettings);
+
+cavesForm.addEventListener("submit", async (e) => {
+  const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+  if (submitter?.value !== "ok" || !info) return;
+  e.preventDefault();
+  const ev = (i: number) => Math.round((Number(cavesField(`ev${i}`).value) / 100) * 255);
+  const caves: Caves = {
+    seed: Math.max(0, Math.floor(num(cavesForm, "seed"))),
+    lowest: num(cavesForm, "lowest"),
+    cover: num(cavesForm, "cover"),
+    lava_below: num(cavesForm, "lava"),
+    everywhere: [ev(0), ev(1), ev(2), info.settings.caves.everywhere[3]],
+  };
+  if (![caves.seed, caves.lowest, caves.cover, caves.lava_below].every(Number.isFinite)) {
+    $("caves-error").textContent = "Fill in every number.";
+    return;
+  }
+  try {
+    update(await api.setSettings({ ...info.settings, caves }));
+    cavesDialog.close();
+  } catch (err) {
+    $("caves-error").textContent = errorText(err);
+  }
 });
 
 // ---- Erode ----
@@ -1158,7 +1281,8 @@ function pump() {
 
 function addDab(x: number, z: number) {
   if (isPaint(tool)) {
-    const layer = tool === "ground" ? "terrain" : tool === "biome" ? "biome" : "feature";
+    const layer =
+      tool === "ground" ? "terrain" : tool === "biome" ? "biome" : tool === "caves" ? "cave" : "feature";
     pendingPaint.push({
       layer,
       value: choice[tool],
@@ -1377,6 +1501,8 @@ window.addEventListener("keydown", (e) => {
     eraseBox.checked = !eraseBox.checked;
   } else if (e.key === "0") {
     setTool("structure");
+  } else if (k === "c" && !e.ctrlKey && !e.metaKey) {
+    setTool("caves");
   } else if (tool === "structure" && e.key === ",") {
     void turnStructure(-1);
   } else if (tool === "structure" && e.key === ".") {

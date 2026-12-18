@@ -1,6 +1,7 @@
-//! Painting layers: ground types, biomes, trees and plants. Each is a tile layer with one
+//! Painting layers: ground types, biomes, trees and plants, and caves. Each is a tile layer with one
 //! byte per column, named after what it holds (see [`terrain::paint`] for the values).
 
+use terrain::caves::Cave;
 use terrain::paint::{BIOMES, Feature};
 
 use crate::tile::split;
@@ -21,6 +22,8 @@ pub enum Paint {
     Biome(u8),
     /// Trees of one kind, or plants, with a density.
     Feature(Feature),
+    /// A kind of cave, with how much of it there is.
+    Cave(Cave),
 }
 
 impl Paint {
@@ -29,6 +32,7 @@ impl Paint {
             Paint::Terrain(_) => TERRAIN_LAYER,
             Paint::Biome(_) => BIOME_LAYER,
             Paint::Feature(f) => f.name(),
+            Paint::Cave(c) => c.name(),
         }
     }
 
@@ -37,7 +41,7 @@ impl Paint {
         let ok = match self {
             Paint::Terrain(v) => (1..=ground_types).contains(&(v as usize)),
             Paint::Biome(v) => (1..=BIOMES.len()).contains(&(v as usize)),
-            Paint::Feature(_) => true,
+            Paint::Feature(_) | Paint::Cave(_) => true,
         };
         if ok {
             Ok(())
@@ -54,7 +58,7 @@ pub struct PaintDab {
     pub x: f32,
     pub z: f32,
     pub radius: f32,
-    /// For trees and plants: how far each dab moves the density towards full (or none when
+    /// For trees, plants and caves: how far each dab moves the density towards full (or none when
     /// erasing), 0 to 1. Ground types and biomes are painted fully inside the brush.
     pub strength: f32,
     /// Take the paint away instead.
@@ -116,7 +120,7 @@ impl Project {
                             v
                         }
                     }
-                    Paint::Feature(_) => {
+                    Paint::Feature(_) | Paint::Cave(_) => {
                         let k = (dab.strength * weight).clamp(0.0, 1.0);
                         if k <= 0.0 {
                             continue;

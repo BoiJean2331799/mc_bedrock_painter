@@ -63,6 +63,14 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
      around it), a pattern number (another number gives other caves in the same
      places), and how many caves, caverns and chasms go under the whole map. Nothing opens up
      next to the sea, so it can't drain in.
+   - **Resources** (or O) paints a place richer or poorer in ores: **More resources** up to
+     four times the usual amount, **Fewer resources** down to none, by the brush's density.
+     Every export already fills the underground the way the game does, painted or not: coal,
+     copper, iron, gold, redstone, lapis and diamonds at the game's heights, emeralds inside
+     mountains, pockets of dirt, gravel, granite, diorite, andesite and tuff, deepslate below
+     y 0 and amethyst geodes. **Resource settings…** sets how much of each goes under the
+     whole map (100% is like a normal world), turns deepslate off, and changes the pattern
+     number. Ores only replace stone, so caves, lakes and the ground on top stay as painted.
    - Pick from the list under the tools. Tick **Erase** (or press X) to remove what you picked.
    - **Brush shape** works for every tool. Pick round, square or one of eight picture brushes
      (mountain, mountain range, crater, hills, plateau, rocks, dunes, spots). Round and square
@@ -136,7 +144,7 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
 | Ctrl/Cmd + N, O, E | New, open, export |
 | 1 to 5 | Raise, lower, smooth, flatten, noise |
 | 6, 7, 8, 9, 0 | Ground, biome, trees, erode, structures |
-| C, S | Caves, scatter |
+| C, S, O | Caves, scatter, resources |
 | R | Erode a whole area |
 | X | Erase on or off |
 | [ and ] | Smaller or bigger brush |

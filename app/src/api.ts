@@ -14,9 +14,10 @@ export type Tool =
   | "trees"
   | "scatter"
   | "caves"
+  | "resources"
   | "structure";
 /** Tools that paint a layer instead of shaping the ground. */
-export type PaintTool = "ground" | "biome" | "trees" | "scatter" | "caves";
+export type PaintTool = "ground" | "biome" | "trees" | "scatter" | "caves" | "resources";
 
 /** How painted caves are carved (see terrain::caves::CaveSettings). */
 export interface Caves {
@@ -30,6 +31,15 @@ export interface Caves {
   everywhere: [number, number, number, number];
 }
 
+/** Ores, other stone, deepslate and geodes (see terrain::resources::ResourceSettings). */
+export interface Resources {
+  seed: number;
+  /** Stone below y 0 becomes deepslate. */
+  deepslate: boolean;
+  /** Percent of the game's amount by short name (coal, iron, ..., geodes), 0 to 400. */
+  amounts: Record<string, number>;
+}
+
 export interface Settings {
   name: string;
   sea_level: number;
@@ -38,6 +48,7 @@ export interface Settings {
   caves: Caves;
   /** What the game makes past the edge of the map. */
   beyond: Beyond;
+  resources: Resources;
 }
 
 export type Beyond = "void" | "ocean" | "plain" | "normal";
@@ -103,7 +114,7 @@ export interface Dab {
 }
 
 export interface PaintDab {
-  layer: "terrain" | "biome" | "feature" | "cave";
+  layer: "terrain" | "biome" | "feature" | "cave" | "resources";
   /** The ground type or biome (1-based), or the tree or plant id. */
   value: number;
   x: number;
@@ -139,6 +150,10 @@ export interface Palettes {
   biomes: Swatch[];
   features: (Swatch & { id: number; scatter: boolean })[];
   caves: (Swatch & { id: number })[];
+  /** More resources (id 0) or fewer (id 1). */
+  resources: (Swatch & { id: number })[];
+  /** The kinds of resource, for the settings. */
+  resource_kinds: { key: string; name: string; depth: string }[];
   /** Ground codes from `surface` at or above this are painted ground types. */
   painted_code: number;
   /** How many ground types at the end of `terrains` come from add-ons. */
@@ -192,6 +207,9 @@ export interface ExportReport {
   cave_blocks: number;
   lava_blocks: number;
   water_blocks: number;
+  ore_blocks: number;
+  diamonds: number;
+  geodes: number;
   spawn: [number, number, number];
   seconds: number;
 }

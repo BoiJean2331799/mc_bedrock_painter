@@ -26,7 +26,17 @@ fn an_island_reads_back_with_an_independent_reader() {
     assert_eq!(name_at(-64, 62, -64).as_deref(), Some("minecraft:water"));
     assert_eq!(name_at(-64, 63, -64).as_deref(), Some("minecraft:air"));
     assert_eq!(name_at(-64, -64, -64).as_deref(), Some("minecraft:bedrock"));
-    assert_eq!(name_at(-64, 0, -64).as_deref(), Some("minecraft:stone"));
+    // Below y 0 the stone is deepslate, as in the game (ores can sit anywhere, so look at a few).
+    let deep: Vec<_> = (-60..-1).map(|y| name_at(-64, y, -64)).collect();
+    assert!(
+        deep.iter()
+            .any(|n| n.as_deref() == Some("minecraft:deepslate")),
+        "{deep:?}"
+    );
+    assert!(
+        !deep.iter().any(|n| n.as_deref() == Some("minecraft:stone")),
+        "{deep:?}"
+    );
 
     // Every column agrees with the in-memory world, through bedrock-world's own Data3D parser.
     for (x, z) in [(-64, -64), (0, 0), (10, -30), (63, 63), (-5, 40)] {

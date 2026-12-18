@@ -1,4 +1,4 @@
-//! Painting layers: ground types, biomes, trees and plants, and caves. Each is a tile layer with one
+//! Painting layers: ground types, biomes, trees and plants, caves and resources. Each is a tile layer with one
 //! byte per column, named after what it holds (see [`terrain::paint`] for the values).
 
 use terrain::caves::Cave;
@@ -11,6 +11,9 @@ use crate::{LayerId, Project, Result, Shape};
 pub const TERRAIN_LAYER: &str = "Ground type";
 /// The layer holding painted biomes.
 pub const BIOME_LAYER: &str = "Biome";
+/// The layer saying where there are more or fewer resources than on the rest of the map
+/// (see [`terrain::resources::richness`]).
+pub const RESOURCES_LAYER: &str = "Resources";
 
 /// What a paint brush puts down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +27,9 @@ pub enum Paint {
     Feature(Feature),
     /// A kind of cave, with how much of it there is.
     Cave(Cave),
+    /// More resources (true) or fewer (false) than on the rest of the map; density says how
+    /// far: full density is four times as many, or none.
+    Resources(bool),
 }
 
 impl Paint {
@@ -33,6 +39,7 @@ impl Paint {
             Paint::Biome(_) => BIOME_LAYER,
             Paint::Feature(f) => f.name(),
             Paint::Cave(c) => c.name(),
+            Paint::Resources(_) => RESOURCES_LAYER,
         }
     }
 
@@ -41,7 +48,7 @@ impl Paint {
         let ok = match self {
             Paint::Terrain(v) => (1..=ground_types).contains(&(v as usize)),
             Paint::Biome(v) => (1..=BIOMES.len()).contains(&(v as usize)),
-            Paint::Feature(_) | Paint::Cave(_) => true,
+            Paint::Feature(_) | Paint::Cave(_) | Paint::Resources(_) => true,
         };
         if ok {
             Ok(())
@@ -123,6 +130,30 @@ impl Project {
                         } else {
                             v
                         }
+                    }
+                    Paint::Resources(more) => {
+                        let k = (dab.strength * weight).clamp(0.0, 1.0);
+                        if k <= 0.0 {
+                            continue;
+                        }
+                        // Not painted reads as the map's own amount, half way up the scale.
+                        let normal = terrain::resources::NORMAL as f32;
+                        let c = if current == 0 { normal } else { current as f32 };
+                        let d = dab.density.clamp(0.0, 1.0) * (normal - 1.0);
+                        let target = if dab.erase {
+                            normal
+                        } else if more {
+                            (normal + d).min(255.0)
+                        } else {
+                            normal - d
+                        }
+                        .round();
+                        let mut n = (c + (target - c) * k).round();
+                        if n == c && c != target {
+                            n = c + (target - c).signum();
+                        }
+                        // Back to the map's amount: take the paint away.
+                        if dab.erase && n == normal { 0 } else { n as u8 }
                     }
                     Paint::Feature(_) | Paint::Cave(_) => {
                         let k = (dab.strength * weight).clamp(0.0, 1.0);

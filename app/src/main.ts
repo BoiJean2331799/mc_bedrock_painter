@@ -20,6 +20,7 @@ import {
   type Palettes,
   type PaintTool,
   type Caves,
+  type Resources,
   type Placement,
   type PlaceResult,
   type StructureInfo,
@@ -88,6 +89,7 @@ const TOOL_NAMES: Record<Tool, string> = {
   trees: "Paint trees",
   scatter: "Scatter",
   caves: "Paint caves",
+  resources: "Resources",
   structure: "Structures",
 };
 const TOOL_HINTS: Record<Tool, string> = {
@@ -106,16 +108,20 @@ const TOOL_HINTS: Record<Tool, string> = {
   caves:
     "Each stroke adds more. Caves, caverns and chasms are carved under the ground when you export; " +
     "overhangs leave a roof over a hollow, so paint them at the foot or edge of a cliff. Striped areas on the map have caves.",
+  resources:
+    "Ores, dirt, gravel, other stone and geodes fill the whole map underground, as in the game. " +
+    "Paint where there should be more or fewer; Density says how far, up to four times as many or none. " +
+    "Gold dots on the map mean more, grey dots fewer.",
   structure:
     "Click the map to place the picked structure. Click one to pick it, drag to move it. " +
     "Press , and . to turn it, M to mirror it, Delete to take it off.",
 };
-const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees", "scatter", "caves"];
+const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees", "scatter", "caves", "resources"];
 const isPaint = (t: Tool): t is PaintTool => (PAINT_TOOLS as Tool[]).includes(t);
 
 // What each paint tool puts down: a 1-based ground type or biome, or a tree or plant id.
 let palettes: Palettes | null = null;
-const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0, scatter: 8, caves: 0 };
+const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0, scatter: 8, caves: 0, resources: 0 };
 const eraseBox = $<HTMLInputElement>("erase");
 const showBiomes = $<HTMLInputElement>("show-biomes");
 
@@ -124,6 +130,7 @@ function swatchList(t: PaintTool) {
   if (t === "ground") return palettes.terrains.map((s, i) => ({ ...s, value: i + 1 }));
   if (t === "biome") return palettes.biomes.map((s, i) => ({ ...s, value: i + 1 }));
   if (t === "caves") return palettes.caves.map((s) => ({ ...s, value: s.id }));
+  if (t === "resources") return palettes.resources.map((s) => ({ ...s, value: s.id }));
   return palettes.features.filter((s) => s.scatter === (t === "scatter")).map((s) => ({ ...s, value: s.id }));
 }
 
@@ -183,6 +190,7 @@ function setTool(t: Tool) {
   $("tool-hint").textContent = TOOL_HINTS[t];
   $("paint-panel").hidden = !isPaint(t);
   $("cave-actions").hidden = t !== "caves";
+  $("resource-actions").hidden = t !== "resources";
   $("structure-panel").hidden = t !== "structure";
   $("brush-settings").hidden = t === "structure";
   if (t === "structure") {
@@ -191,7 +199,7 @@ function setTool(t: Tool) {
   } else layer.ghost = null;
   // Ground types and biomes are painted fully inside the brush; strength is for the rest.
   $("strength-wrap").hidden = t === "ground" || t === "biome";
-  $("density-wrap").hidden = t !== "trees" && t !== "scatter" && t !== "caves";
+  $("density-wrap").hidden = t !== "trees" && t !== "scatter" && t !== "caves" && t !== "resources";
   showSwatches();
   updateBiomeView();
 }
@@ -351,6 +359,7 @@ function dabStrength(): number {
     case "trees":
     case "scatter":
     case "caves":
+    case "resources":
       return s; // share of the way to the average, rain, or full density
     default:
       return s * 0.5; // share of the way to the target
@@ -819,6 +828,11 @@ exportForm.addEventListener("submit", async (e) => {
             : "") +
           ".\n"
         : "") +
+      (report.ore_blocks
+        ? `${report.ore_blocks.toLocaleString()} ore blocks, ${report.diamonds.toLocaleString()} of them diamonds` +
+          (report.geodes ? `, and ${report.geodes.toLocaleString()} amethyst geode${report.geodes === 1 ? "" : "s"}` : "") +
+          ".\n"
+        : "") +
       `You'll start at ${x} ${y} ${z}.`,
     { title: "World exported", kind: "info" },
   );
@@ -911,6 +925,71 @@ cavesForm.addEventListener("submit", async (e) => {
     view3d?.refreshAll();
   } catch (err) {
     $("caves-error").textContent = errorText(err);
+  }
+});
+
+// ---- Resource settings ----
+
+const resourcesDialog = $<HTMLDialogElement>("resources-dialog");
+const resourcesForm = $<HTMLFormElement>("resources-form");
+
+function openResourceSettings() {
+  if (!info || !palettes) return;
+  const r = info.settings.resources;
+  const list = $("resource-amounts");
+  list.replaceChildren();
+  for (const k of palettes.resource_kinds) {
+    const label = document.createElement("label");
+    label.className = "field";
+    label.title = k.depth;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.name = `amount-${k.key}`;
+    input.min = "0";
+    input.max = "400";
+    input.step = "10";
+    input.value = String(r.amounts[k.key] ?? 100);
+    const hint = document.createElement("small");
+    hint.textContent = k.depth;
+    label.append(`${k.name} (%)`, input, hint);
+    list.append(label);
+  }
+  (resourcesForm.elements.namedItem("deepslate") as HTMLInputElement).checked = r.deepslate;
+  (resourcesForm.elements.namedItem("seed") as HTMLInputElement).value = String(r.seed);
+  $("resources-error").textContent = "";
+  resourcesDialog.showModal();
+}
+$("resource-settings").addEventListener("click", openResourceSettings);
+$("resources-normal").addEventListener("click", () => {
+  for (const input of $("resource-amounts").querySelectorAll("input")) input.value = "100";
+});
+resourcesForm.addEventListener("submit", async (e) => {
+  if (e.submitter?.getAttribute("value") !== "ok" || !info || !palettes) return;
+  e.preventDefault();
+  const amounts: Record<string, number> = {};
+  for (const k of palettes.resource_kinds) {
+    const v = num(resourcesForm, `amount-${k.key}`);
+    if (!Number.isFinite(v)) {
+      $("resources-error").textContent = "Fill in every number.";
+      return;
+    }
+    amounts[k.key] = Math.round(Math.min(400, Math.max(0, v)));
+  }
+  const seed = num(resourcesForm, "seed");
+  if (!Number.isFinite(seed)) {
+    $("resources-error").textContent = "Fill in every number.";
+    return;
+  }
+  const resources: Resources = {
+    seed: Math.max(0, Math.floor(seed)),
+    deepslate: (resourcesForm.elements.namedItem("deepslate") as HTMLInputElement).checked,
+    amounts,
+  };
+  try {
+    update(await api.setSettings({ ...info.settings, resources }));
+    resourcesDialog.close();
+  } catch (err) {
+    $("resources-error").textContent = errorText(err);
   }
 });
 
@@ -1491,7 +1570,15 @@ function pump() {
 function addDab(x: number, z: number) {
   if (isPaint(tool)) {
     const layer =
-      tool === "ground" ? "terrain" : tool === "biome" ? "biome" : tool === "caves" ? "cave" : "feature";
+      tool === "ground"
+        ? "terrain"
+        : tool === "biome"
+          ? "biome"
+          : tool === "caves"
+            ? "cave"
+            : tool === "resources"
+              ? "resources"
+              : "feature";
     pendingPaint.push({
       layer,
       value: choice[tool],
@@ -1715,6 +1802,8 @@ window.addEventListener("keydown", (e) => {
     setTool("caves");
   } else if (k === "s") {
     setTool("scatter");
+  } else if (k === "o") {
+    setTool("resources");
   } else if (tool === "structure" && e.key === ",") {
     void turnStructure(-1);
   } else if (tool === "structure" && e.key === ".") {

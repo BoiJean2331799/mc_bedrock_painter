@@ -125,6 +125,10 @@ pub struct Settings {
     /// What the game makes past the edge of the map: "void", "ocean", "plain" or "normal".
     #[serde(default, with = "beyond_name")]
     pub beyond: bedrock::Beyond,
+    /// Ores, other stone, deepslate and geodes. Projects from before resources get the
+    /// game's own amounts.
+    #[serde(default)]
+    pub resources: Resources,
 }
 
 /// Keeps [`bedrock::Beyond`] in the project file as its name. An unknown name reads as the
@@ -151,6 +155,55 @@ impl Default for Settings {
             game_mode: Mode::Creative,
             caves: Caves::default(),
             beyond: bedrock::Beyond::Void,
+            resources: Resources::default(),
+        }
+    }
+}
+
+/// The resource settings as kept in the project file (see
+/// [`terrain::resources::ResourceSettings`]): each amount is a percent of the game's, kept by
+/// the resource's short name, so kinds added later get the game's amount in old files.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Resources {
+    pub seed: u32,
+    pub deepslate: bool,
+    pub amounts: std::collections::BTreeMap<String, u16>,
+}
+
+impl Default for Resources {
+    fn default() -> Self {
+        Resources::from(&terrain::resources::ResourceSettings::default())
+    }
+}
+
+impl From<&terrain::resources::ResourceSettings> for Resources {
+    fn from(r: &terrain::resources::ResourceSettings) -> Self {
+        use terrain::resources::Resource;
+        Resources {
+            seed: r.seed,
+            deepslate: r.deepslate,
+            amounts: Resource::ALL
+                .into_iter()
+                .map(|k| (k.key().to_string(), r.amounts[k as usize]))
+                .collect(),
+        }
+    }
+}
+
+impl From<&Resources> for terrain::resources::ResourceSettings {
+    fn from(r: &Resources) -> Self {
+        use terrain::resources::{MOST, Resource};
+        let mut amounts = [100; 15];
+        for (key, &v) in &r.amounts {
+            if let Some(k) = Resource::from_key(key) {
+                amounts[k as usize] = v.min(MOST);
+            }
+        }
+        terrain::resources::ResourceSettings {
+            seed: r.seed,
+            amounts,
+            deepslate: r.deepslate,
         }
     }
 }
@@ -352,6 +405,7 @@ impl Project {
             },
             caves: Caves::from(&import.caves),
             beyond: import.beyond,
+            resources: Resources::from(&import.resources),
         });
         let heights = import.exact_heights(map);
         // The same placement as Grid::centred: the middle of the image on x = 0, z = 0.
@@ -932,6 +986,7 @@ impl Project {
             .into_iter()
             .filter_map(|c| named(c.name()).map(|l| (c, l)))
             .collect();
+        let mut resources = named(paint::RESOURCES_LAYER);
         for key in keys {
             let Some(tile) = self.tile(key)? else {
                 continue;
@@ -952,6 +1007,7 @@ impl Project {
                         .chain(biome.iter_mut())
                         .chain(features.iter_mut().map(|(_, l)| l))
                         .chain(caves.iter_mut().map(|(_, l)| l))
+                        .chain(resources.iter_mut())
                     {
                         values[i] = tile.layer(*id, lx, lz);
                     }
@@ -968,6 +1024,7 @@ impl Project {
             biome: biome.map(|(_, v)| v).unwrap_or_default(),
             features: features.into_iter().map(|(f, (_, v))| (f, v)).collect(),
             caves: caves.into_iter().map(|(c, (_, v))| (c, v)).collect(),
+            resources: resources.map(|(_, v)| v).unwrap_or_default(),
             custom_tops: (0..self.ground_blocks.len())
                 .map(|i| self.ground_block(i))
                 .collect(),

@@ -131,7 +131,7 @@ Ideas suggested while building, worked on after the phases above.
   island in water that never ends. Other choices: empty void, a flat plain, or the game's
   normal terrain as now. Bedrock keeps this in level.dat (the flat generator and its layer
   list), so it only changes chunks the game makes later. (Suggested Dec 18, 2026)
-- Ores and underground resources, like WorldPainter's Resources layer: today everything under
+- **Done Dec 18, 2026.** Ores and underground resources, like WorldPainter's Resources layer: today everything under
   the surface is plain stone. Fill it the way the game does: coal, copper, iron, gold,
   redstone, lapis and diamond at the heights where the game puts them, emerald under
   mountains, pockets of dirt, gravel, granite, diorite, andesite and tuff, and deepslate (with
@@ -140,4 +140,11 @@ Ideas suggested while building, worked on after the phases above.
   empty plain). Other underground extras that fit with the caves already done: amethyst
   geodes, underground water and lava pockets, and decorated caves (dripstone, lush caves with
   moss and glow berries). Ores are placed when the world is exported, from a seed, so the
-  same project always gives the same ores. (Suggested Dec 18, 2026)
+  same project always gives the same ores. (Suggested Dec 18, 2026) **Done:** coal, copper,
+  iron, gold, redstone, lapis, diamond and emerald (only in mountains) at the game's heights
+  and amounts, pockets of dirt, gravel, granite, diorite, andesite and tuff, deepslate below
+  y 0 (fading in up to y 8) with deepslate ores, and amethyst geodes. Resource settings…
+  sets each one from 0 to 400% of the game's amount, deepslate on or off and a pattern
+  number; the Resources tool (key O) paints a place richer or poorer, up to four times or
+  none. Ores never go into caves, lakes or the soil on top. Still to do: decorated caves
+  (dripstone, lush caves) and small water and lava pockets in the stone.

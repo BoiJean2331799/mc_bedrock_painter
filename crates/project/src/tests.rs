@@ -142,6 +142,10 @@ fn save_open_and_load_tiles_only_when_used() {
         game_mode: Mode::Survival,
         caves: Caves::default(),
         beyond: bedrock::Beyond::Ocean,
+        resources: crate::Resources {
+            seed: 9,
+            ..crate::Resources::default()
+        },
     });
     let forest = p.add_layer("Forest");
     p.set_height(-300, 10, Some(66.25)).unwrap();
@@ -414,7 +418,10 @@ fn updating_a_world_rewrites_only_what_was_painted() {
 
 #[test]
 fn painted_caves_are_carved_under_the_ground() {
-    let mut p = Project::flat(Settings::default(), 128, 128, 90.0).unwrap();
+    // No geodes, whose hollow middles would read as holes below.
+    let mut settings = Settings::default();
+    settings.resources.amounts.insert("geodes".into(), 0);
+    let mut p = Project::flat(settings, 128, 128, 90.0).unwrap();
     let tunnels = p.add_layer(Cave::Tunnels.name());
     let chasms = p.add_layer(Cave::Chasms.name());
     let overhangs = p.add_layer(Cave::Overhangs.name());
@@ -683,4 +690,83 @@ fn caves_end_in_lakes_of_water_and_lava() {
     let old: crate::Caves =
         serde_json::from_str(r#"{"seed":1,"lowest":-58,"water_below":30}"#).unwrap();
     assert_eq!(old.lakes, terrain::caves::CaveSettings::default().lakes);
+}
+
+#[test]
+fn exports_get_ores_and_painting_makes_a_place_richer_or_poorer() {
+    use crate::paint::{PaintDab, RESOURCES_LAYER};
+    let mut p = Project::flat(Settings::default(), 160, 160, 90.0).unwrap();
+    let (world, report) = p.to_world().unwrap();
+    assert!(
+        report.ore_blocks > 2000 && report.diamonds > 0,
+        "{report:?}"
+    );
+    assert_eq!(
+        world.block(world.get(10, -40, 10)).name,
+        "minecraft:deepslate"
+    );
+    let count = |world: &bedrock::World, x0: i32| {
+        let mut n = 0;
+        for x in x0..x0 + 32 {
+            for z in -24..24 {
+                for y in -60..80 {
+                    n += usize::from(world.block(world.get(x, y, z)).name.ends_with("_ore"));
+                }
+            }
+        }
+        n
+    };
+    let (west, east) = (count(&world, -56), count(&world, 24));
+
+    // More in the west, none in the east, then erase part of it back to the map's amount.
+    let square = crate::Shape {
+        outline: crate::Outline::Square,
+        fade: crate::Fade::Hard,
+        angle: 0.0,
+    };
+    let dab = |x: f32, more: bool, erase: bool| PaintDab {
+        paint: Paint::Resources(more),
+        x,
+        z: 0.0,
+        radius: 40.0,
+
+        strength: 1.0,
+        density: 1.0,
+        erase,
+    };
+    p.apply_shaped_paint_dab(&dab(-40.0, true, false), &square)
+        .unwrap();
+    p.apply_shaped_paint_dab(&dab(40.0, false, false), &square)
+        .unwrap();
+    assert_eq!(p.paint_at(-40, 0, RESOURCES_LAYER).unwrap(), 255);
+    assert_eq!(p.paint_at(40, 0, RESOURCES_LAYER).unwrap(), 1);
+    let (painted, _) = p.to_world().unwrap();
+    assert!(
+        count(&painted, -56) > west * 2,
+        "{} vs {west}",
+        count(&painted, -56)
+    );
+    assert!(
+        count(&painted, 24) < east / 10,
+        "{} vs {east}",
+        count(&painted, 24)
+    );
+    p.apply_shaped_paint_dab(&dab(40.0, true, true), &square)
+        .unwrap();
+    assert_eq!(
+        p.paint_at(40, 0, RESOURCES_LAYER).unwrap(),
+        0,
+        "erased back to unpainted"
+    );
+
+    // No resources at all, and old project files get the game's amounts.
+    let mut s = Settings::default();
+    s.resources.amounts.values_mut().for_each(|a| *a = 0);
+    s.resources.deepslate = false;
+    let mut none = Project::flat(s, 64, 64, 90.0).unwrap();
+    let (w, report) = none.to_world().unwrap();
+    assert_eq!(report.ore_blocks, 0);
+    assert_eq!(w.block(w.get(0, -40, 0)).name, "minecraft:stone");
+    let old: Settings = serde_json::from_str(r#"{"name":"old","sea_level":62}"#).unwrap();
+    assert_eq!(old.resources, crate::Resources::default());
 }

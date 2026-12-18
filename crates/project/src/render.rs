@@ -101,6 +101,7 @@ impl Project {
             None
         };
         let plants = sample(self, self.layer_id(Feature::Plants.name()))?;
+        let resources = sample(self, self.layer_id(crate::paint::RESOURCES_LAYER))?;
         let mut caves = Vec::new();
         for c in Cave::ALL {
             if let Some(v) = sample(self, self.layer_id(c.name()))? {
@@ -255,6 +256,20 @@ impl Project {
                     .and_then(|b| BIOMES.get(b))
                 {
                     c = lerp(c, b.colour.map(f32::from), 0.55);
+                }
+                // Painted resources tint the ground: gold where there are more, dark where
+                // there are fewer, stronger the further from the map's own amount.
+                if let Some(v) = resources.as_ref().map(|r| r[j]).filter(|&v| v > 0) {
+                    let normal = terrain::resources::NORMAL as f32;
+                    let off = (v as f32 - normal) / (normal - 1.0);
+                    if off != 0.0 {
+                        let colour = if off > 0.0 {
+                            [255.0, 205.0, 40.0]
+                        } else {
+                            [35.0, 32.0, 45.0]
+                        };
+                        c = lerp(c, colour, 0.25 + 0.4 * off.abs().min(1.0));
+                    }
                 }
                 let i = j * 4;
                 for ch in 0..3 {

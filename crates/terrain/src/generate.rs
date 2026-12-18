@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use crate::caves::{Amounts, Cave, CaveSettings, Fill};
 use crate::heightmap::Heightmap;
 use crate::paint::{self, BIOMES, Feature, SCATTER_REACH, TERRAINS, TREE_REACH};
+use crate::resources::{self, ResourceSettings};
 use crate::surface::{Ground, Palette, Rules, SOIL_DEPTH, build_column};
 
 /// How a heightmap becomes terrain.
@@ -31,6 +32,8 @@ pub struct Settings {
     pub caves: CaveSettings,
     /// What the game makes past the edge of the map.
     pub beyond: Beyond,
+    /// Ores, other stone, deepslate and geodes under the ground.
+    pub resources: ResourceSettings,
 }
 
 impl Default for Settings {
@@ -45,6 +48,7 @@ impl Default for Settings {
             game_mode: GameMode::Creative,
             caves: CaveSettings::default(),
             beyond: Beyond::Void,
+            resources: ResourceSettings::default(),
         }
     }
 }
@@ -143,6 +147,10 @@ pub struct Report {
     pub lava_blocks: usize,
     /// Of those, how many hold water.
     pub water_blocks: usize,
+    /// Ore blocks placed under the ground, how many of them are diamonds, and geodes.
+    pub ore_blocks: usize,
+    pub diamonds: usize,
+    pub geodes: usize,
 }
 
 impl Report {
@@ -171,6 +179,9 @@ impl Report {
         self.cave_blocks += other.cave_blocks;
         self.lava_blocks += other.lava_blocks;
         self.water_blocks += other.water_blocks;
+        self.ore_blocks += other.ore_blocks;
+        self.diamonds += other.diamonds;
+        self.geodes += other.geodes;
         self
     }
 
@@ -202,6 +213,8 @@ pub struct Grid {
     pub custom_tops: Vec<Block>,
     /// How much of each kind of cave each column has, 0 to 255 (see [`crate::caves`]).
     pub caves: Vec<(Cave, Vec<u8>)>,
+    /// How rich in resources each column is painted (see [`resources::richness`]).
+    pub resources: Vec<u8>,
 }
 
 impl Grid {
@@ -266,6 +279,7 @@ impl Grid {
             features: self.features.iter().map(|(f, l)| (*f, cut(l))).collect(),
             custom_tops: self.custom_tops.clone(),
             caves: self.caves.iter().map(|(c, l)| (*c, cut(l))).collect(),
+            resources: cut(&self.resources),
         }
     }
 
@@ -491,6 +505,10 @@ fn build(
     world.beyond = settings.beyond;
     world.sea_level = settings.sea_level;
     let ids = Palette::register(&mut world);
+    let resource_ids = settings
+        .resources
+        .any()
+        .then(|| resources::Ids::register(&mut world));
     let rules = Rules::new(settings.sea_level, settings.resolved_snow_line());
 
     let (w, h) = (grid.width as i32, grid.height as i32);
@@ -644,6 +662,20 @@ fn build(
             }
             if report.columns == 0 {
                 return None;
+            }
+            if let Some(rids) = &resource_ids {
+                let placed = resources::place(
+                    &settings.resources,
+                    settings.sea_level,
+                    rids,
+                    &mut chunk,
+                    (cx, cz),
+                    |x, z| grid.at(x - x0, z - z0).map(|t| t.clamp(MIN_Y + 1, MAX_Y)),
+                    |x, z| Grid::value(&grid.resources, grid.index(x - x0, z - z0)),
+                );
+                report.ore_blocks += placed.ores;
+                report.diamonds += placed.diamonds;
+                report.geodes += placed.geodes;
             }
             // One automatic biome per chunk: ocean when mostly water, beach when mostly
             // sand. Painted columns get their own.
@@ -1268,6 +1300,7 @@ mod tests {
             ],
             custom_tops: Vec::new(),
             caves: vec![(Cave::ALL[0], layer(&|_, z| if z > 60 { 255 } else { 0 }))],
+            resources: layer(&|x, _| if x > 90 { 255 } else { 0 }),
         }
     }
 
@@ -1278,6 +1311,7 @@ mod tests {
         settings.caves.everywhere = [0, 40, 0, 0];
         let (whole, report) = generate_grid(&grid, &settings).unwrap();
         assert!(report.trees > 10 && report.plants > 100 && report.cave_blocks > 1000);
+        assert!(report.ore_blocks > 1000, "{report:?}");
         assert!(report.water > 0 && report.beach > 0, "{report:?}");
 
         for strip_chunks in [1, 25, 100_000] {

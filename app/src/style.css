@@ -213,3 +213,5 @@ code { font-size: 12px; }
 .gen-side { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .gen-side .row { display: flex; gap: 8px; align-items: flex-end; }
 .gen-side .row .field { flex: 1; }
+#resource-amounts small { color: var(--muted); font-size: 11px; margin-top: -4px; margin-bottom: 4px; }
+#resources-dialog { max-height: 90vh; }

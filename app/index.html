@@ -45,12 +45,16 @@
           <button data-tool="trees" title="Paint trees, grass and flowers (8)">Trees</button>
           <button data-tool="scatter" title="Scatter stones, boulders, fallen logs, bushes and patches (S)">Scatter</button>
           <button data-tool="caves" title="Paint caves, caverns, chasms and overhangs (C)">Caves</button>
+          <button data-tool="resources" title="Ores, dirt, gravel, other stone and geodes underground (O)">Resources</button>
         </div>
         <div id="paint-panel" hidden>
           <div class="swatches" id="swatches" role="listbox" aria-label="What to paint"></div>
           <label class="check"><input type="checkbox" id="erase" /> Erase (X)</label>
           <div class="brush-actions" id="cave-actions" hidden>
             <button id="cave-settings" title="Depth, lava, the pattern, and caves under the whole map">Cave settings…</button>
+          </div>
+          <div class="brush-actions" id="resource-actions" hidden>
+            <button id="resource-settings" title="How much of each ore and stone under the whole map, deepslate, and the pattern">Resource settings…</button>
           </div>
         </div>
         <h2>Structures</h2>
@@ -299,6 +303,25 @@
           <input name="ev2" id="ev-2" type="range" min="0" max="100" value="0" /></label>
         <p class="error" id="caves-error"></p>
         <menu>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="ok" class="primary">Save</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="resources-dialog">
+      <form method="dialog" id="resources-form">
+        <h2>Resource settings</h2>
+        <p class="hint">How much of each kind goes under the whole map when you export, as a percent of
+          the game's own amount: 100 is like a normal world, 0 is none, 400 four times as much.
+          Ores only go into stone, so caves, lakes and the soil on top stay as they are.
+          Painting with the Resources tool makes one place richer or poorer than this.</p>
+        <div class="grid" id="resource-amounts"></div>
+        <label class="check"><input type="checkbox" name="deepslate" /> Deepslate below y 0, with deepslate ores</label>
+        <label class="field">Pattern number <input name="seed" type="number" min="0" max="4294967295" /></label>
+        <p class="error" id="resources-error"></p>
+        <menu>
+          <button type="button" id="resources-normal">All 100%</button>
           <button value="cancel" formnovalidate>Cancel</button>
           <button value="ok" class="primary">Save</button>
         </menu>

@@ -489,10 +489,21 @@ struct Palettes {
     features: Vec<FeatureSwatch>,
     /// Kinds of cave, painted by `id`.
     caves: Vec<FeatureSwatch>,
+    /// More resources (`id` 0) or fewer (`id` 1).
+    resources: Vec<FeatureSwatch>,
+    /// The kinds of resource, for the settings: short name, name and where they go.
+    resource_kinds: Vec<ResourceKind>,
     /// Ground codes from the `surface` command at or above this are painted ground types.
     painted_code: u8,
     /// How many of the ground types at the end of `terrains` come from add-ons.
     addon_terrains: usize,
+}
+
+#[derive(Serialize)]
+struct ResourceKind {
+    key: &'static str,
+    name: &'static str,
+    depth: &'static str,
 }
 
 #[derive(Serialize)]
@@ -557,6 +568,28 @@ fn palettes(state: State<'_, Shared>) -> Palettes {
                 scatter: false,
             })
             .collect(),
+        resources: vec![
+            FeatureSwatch {
+                id: 0,
+                name: "More resources",
+                colour: [235, 190, 50],
+                scatter: false,
+            },
+            FeatureSwatch {
+                id: 1,
+                name: "Fewer resources",
+                colour: [120, 120, 125],
+                scatter: false,
+            },
+        ],
+        resource_kinds: terrain::resources::Resource::ALL
+            .iter()
+            .map(|r| ResourceKind {
+                key: r.key(),
+                name: r.name(),
+                depth: r.depth(),
+            })
+            .collect(),
         painted_code: project::preview::PAINTED,
         addon_terrains,
     }
@@ -595,7 +628,7 @@ fn remove_pack(state: State<'_, Shared>, index: usize) -> Result<Info, String> {
 
 #[derive(Deserialize)]
 struct PaintRequest {
-    /// "terrain", "biome" or "feature".
+    /// "terrain", "biome", "feature", "cave" or "resources".
     layer: String,
     /// The ground type or biome, 1-based, or the feature's id.
     value: u8,
@@ -632,6 +665,7 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
                         .get(d.value as usize)
                         .ok_or("unknown kind of cave")?,
                 ),
+                "resources" => Paint::Resources(d.value == 0),
                 other => return Err(format!("unknown layer {other}")),
             };
             let dab = PaintDab {
@@ -1380,6 +1414,9 @@ struct ExportReport {
     cave_blocks: usize,
     lava_blocks: usize,
     water_blocks: usize,
+    ore_blocks: usize,
+    diamonds: usize,
+    geodes: usize,
     spawn: [i32; 3],
     seconds: f32,
 }
@@ -1449,6 +1486,9 @@ async fn export_world(
             cave_blocks: report.cave_blocks,
             lava_blocks: report.lava_blocks,
             water_blocks: report.water_blocks,
+            ore_blocks: report.ore_blocks,
+            diamonds: report.diamonds,
+            geodes: report.geodes,
             spawn: [x, y, z],
             seconds: start.elapsed().as_secs_f32(),
         })

@@ -35,6 +35,7 @@ impl Project {
             game_mode: self.settings.game_mode.into(),
             caves: (&self.settings.caves).into(),
             beyond: self.settings.beyond,
+            resources: (&self.settings.resources).into(),
             ..terrain::Settings::default()
         }
     }

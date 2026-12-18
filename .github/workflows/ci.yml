@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  # A "Run workflow" button on the Actions page, to build the installers again by hand.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always

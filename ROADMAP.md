@@ -68,8 +68,8 @@ Ideas suggested while building, worked on after the phases above.
 - Structure editor and converter: the structure editor already built (open, edit and save
   .mcstructure and Java .nbt) as a second window of the app. Same Vite, TypeScript and three.js
   stack, so it can come in nearly as is; saving moves to the app's save dialog, three.js goes to
-  one version, and the pack folder picker needs a check on Mac. Later: place a structure on the
-  map and export it into the world (a new object layer in `project`). (Suggested Dec 17, 2026)
+  one version, and the pack folder picker needs a check on Mac. Placing a structure on the map
+  and exporting it into the world came in phase 8. (Suggested Dec 17, 2026)
 - Brush shapes, like WorldPainter's: a brush picker for every tool. Round or square, a choice of
   edge fade (hard, smooth, spike), and custom brushes from a greyscale picture (mountain range,
   crater, rocks) that can be turned and resized, plus a few built-in ones. Today every tool uses
@@ -96,3 +96,8 @@ Ideas suggested while building, worked on after the phases above.
   Scatter tool that sprinkles small objects with the same density brush: stones and boulders
   of a few sizes, moss or cobblestone patches, fallen logs, bushes, and later any custom
   structure from phase 8 (random turn, set on the ground the same way). (Suggested Dec 17, 2026)
+- Custom add-on blocks: use blocks from the user's own add-ons, not only vanilla ones. Keep them
+  when a structure that holds them is imported and placed, and offer them in the Ground tool
+  and later the Scatter tool, with their own colours on the map and in the 3D view. The block
+  list and states come from the block dump run in the game, which also covers the newest
+  vanilla blocks. (Suggested Dec 18, 2026)

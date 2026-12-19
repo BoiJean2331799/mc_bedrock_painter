@@ -46,8 +46,8 @@ jobs:
             tauri-args: --bundles nsis
           - os: macos-latest
             name: macos
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            tauri-args: --target universal-apple-darwin --bundles app,dmg
+            rust-targets: aarch64-apple-darwin
+            tauri-args: --target aarch64-apple-darwin --bundles app,dmg
           - os: ubuntu-22.04
             name: linux
             tauri-args: --bundles deb,appimage
@@ -80,8 +80,9 @@ jobs:
             target/release/bundle/nsis/*.exe
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
-            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+          retention-days: 7
       # The command-line tool on its own, so the app download holds only the app. On a Mac,
       # double-clicking bpaint opens a Terminal window, which looked like part of the app.
       - uses: actions/upload-artifact@v4
@@ -91,3 +92,4 @@ jobs:
             target/release/bpaint
             target/release/bpaint.exe
           if-no-files-found: error
+          retention-days: 7

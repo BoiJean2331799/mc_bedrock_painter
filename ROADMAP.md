@@ -178,13 +178,17 @@ Ideas suggested while building, worked on after the phases above.
   **Presets** tool (key P): a ground type, a biome and any density paint (trees, plants,
   scatter, your own kinds, caves, resources) each with its own density; saved in the project
   (file version 5).
-- Map generator controls (asked Dec 18, 2026; John picked all of these): land share; how
+- **Done Dec 19, 2026.** Map generator controls (asked Dec 18, 2026; John picked all of these): land share; how
   many big, medium and small islands; islands in a chain or spread out; smooth or ragged
   coast; beach width; lakes (how many, how big, mountain lakes); rivers from the hills to the
   sea; sea floor (shallow lagoons or a quick drop); how much flat land; plateaus and mesas;
   where mountains go (middle, coast, scattered, one spine); valley depth; land presets
   (archipelago, atoll, fjords, alpine lakes, volcanic island, river plains, badlands); and
-  auto paint on create (beaches, forests, cliffs, snow).
+  auto paint on create (beaches, forests, cliffs, snow). Built in New > Generate: a Start from list with the 7
+  places, atoll and volcano kinds, four folding groups of sliders, and painting as the map is
+  made (sand, forests, bare stone, snow, and dry badlands). Lakes above the sea keep their own
+  water level (a "Lake water" layer) in the world, on the map and in the preview. The 3D view
+  doesn't show lake water yet.
 - **Done Dec 18, 2026.** Recheck resource amounts against Bedrock's own: at 100% ores, diorite, granite and
   andesite pockets and amethyst geodes still feel more common than in a vanilla world.
   (Suggested Dec 18, 2026) Checked against the Minecraft Wiki's ore tables: the veins per

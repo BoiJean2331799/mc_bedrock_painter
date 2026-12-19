@@ -21,15 +21,21 @@ pub enum Kind {
     Mountains,
     /// Low rolling hills, with a few ponds.
     Hills,
+    /// A ring of low reef islands round a shallow lagoon.
+    Atoll,
+    /// One island that rises to a single tall cone with a crater.
+    Volcano,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Island,
         Kind::Islands,
         Kind::Continent,
         Kind::Mountains,
         Kind::Hills,
+        Kind::Atoll,
+        Kind::Volcano,
     ];
 
     pub fn name(self) -> &'static str {
@@ -39,11 +45,44 @@ impl Kind {
             Kind::Continent => "continent",
             Kind::Mountains => "mountains",
             Kind::Hills => "hills",
+            Kind::Atoll => "atoll",
+            Kind::Volcano => "volcano",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
+/// Where the mountains go on the land.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// Away from the coast, in the middle of the land.
+    #[default]
+    Middle,
+    /// Close to the sea, rising out of it.
+    Coast,
+    /// In patches anywhere.
+    Scattered,
+    /// Along one long line across the land.
+    Spine,
+}
+
+impl Place {
+    pub const ALL: [Place; 4] = [Place::Middle, Place::Coast, Place::Scattered, Place::Spine];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::Middle => "middle",
+            Place::Coast => "coast",
+            Place::Scattered => "scattered",
+            Place::Spine => "spine",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Place> {
+        Place::ALL.into_iter().find(|k| k.name() == name)
     }
 }
 
@@ -71,6 +110,35 @@ pub struct Landscape {
     /// The mountains' shape, 0 (round, gentle tops) through 0.5 (sharp ridges) to 1 (jagged
     /// peaks with steep crags).
     pub mountain_shape: f32,
+    /// How much of the map is land, 0 (mostly sea) to 1 (mostly land); 0.5 is the kind's own.
+    pub land: f32,
+    /// Islands of each size. One big island is the main island of an island or volcano;
+    /// the rest go into the sea round it. Mountains and hills have none.
+    pub big_islands: u32,
+    pub medium_islands: u32,
+    pub small_islands: u32,
+    /// Where islands go: 0 in one curving chain, 1 spread over the whole map.
+    pub spread: f32,
+    /// The coast, 0 (smooth) to 1 (ragged, with bays, inlets and fjords).
+    pub coast: f32,
+    /// How wide and flat the shore is, 0 to 1.
+    pub beach: f32,
+    /// How many lakes, 0 (none) to 1 (many), and how big, 0 to 1.
+    pub lakes: f32,
+    pub lake_size: f32,
+    /// How many rivers, 0 (none) to 1 (many), and how wide, 0 to 1.
+    pub rivers: f32,
+    pub river_width: f32,
+    /// The sea floor, 0 (shallow lagoons far out) to 1 (a quick drop to deep water).
+    pub sea_floor: f32,
+    /// How much land stays flat between hills, 0 (little) to 1 (wide plains).
+    pub flat: f32,
+    /// Flat-topped hills with cliff sides, like badlands mesas, 0 (none) to 1 (many).
+    pub plateaus: f32,
+    /// Where the mountains go.
+    pub place: Place,
+    /// How deep the land cuts between mountains, 0 (shallow) to 1 (deep).
+    pub valleys: f32,
 }
 
 impl Default for Landscape {
@@ -87,8 +155,156 @@ impl Default for Landscape {
             mountains: 0.6,
             mountain_size: 0.5,
             mountain_shape: 0.5,
+            land: 0.5,
+            big_islands: 1,
+            medium_islands: 2,
+            small_islands: 6,
+            spread: 0.6,
+            coast: 0.35,
+            beach: 0.3,
+            lakes: 0.0,
+            lake_size: 0.4,
+            rivers: 0.0,
+            river_width: 0.4,
+            sea_floor: 0.5,
+            flat: 0.5,
+            plateaus: 0.0,
+            place: Place::Middle,
+            valleys: 0.5,
         }
     }
+}
+
+/// The most islands of each size.
+pub const MOST_ISLANDS: [u32; 3] = [12, 40, 150];
+
+/// An island placed in the sea: its middle, radius in blocks and how high it rises.
+#[derive(Clone, Copy, Debug)]
+struct Isle {
+    x: f32,
+    z: f32,
+    r: f32,
+    lift: f32,
+    seed: u32,
+}
+
+/// A lake: its middle, radius in blocks, the y of its water and how deep it gets.
+#[derive(Clone, Copy, Debug)]
+struct Lake {
+    x: f32,
+    z: f32,
+    r: f32,
+    surface: f32,
+    depth: f32,
+    seed: u32,
+}
+
+/// Things that cover part of the map, sorted into square cells so each column looks only
+/// at the few near it.
+#[derive(Debug, Default)]
+struct Buckets<T> {
+    items: Vec<T>,
+    cell: f32,
+    cols: i32,
+    cells: Vec<Vec<u32>>,
+}
+
+const CELL: f32 = 128.0;
+
+impl<T> Buckets<T> {
+    fn new(
+        width: usize,
+        length: usize,
+        items: Vec<T>,
+        reach: impl Fn(&T) -> (f32, f32, f32),
+    ) -> Self {
+        let cols = (width as f32 / CELL).ceil() as i32 + 1;
+        let rows = (length as f32 / CELL).ceil() as i32 + 1;
+        let mut cells = vec![Vec::new(); (cols * rows) as usize];
+        for (i, item) in items.iter().enumerate() {
+            let (x, z, r) = reach(item);
+            let cell = |v: f32, n: i32| ((v / CELL).floor() as i32).clamp(0, n - 1);
+            for cz in cell(z - r, rows)..=cell(z + r, rows) {
+                for cx in cell(x - r, cols)..=cell(x + r, cols) {
+                    cells[(cz * cols + cx) as usize].push(i as u32);
+                }
+            }
+        }
+        Buckets {
+            items,
+            cell: CELL,
+            cols,
+            cells,
+        }
+    }
+
+    fn near(&self, x: f32, z: f32) -> impl Iterator<Item = &T> {
+        let (cx, cz) = (
+            (x / self.cell).floor() as i32,
+            (z / self.cell).floor() as i32,
+        );
+        let rows = self.cells.len() as i32 / self.cols.max(1);
+        let ids: &[u32] = if cx < 0 || cz < 0 || cx >= self.cols || cz >= rows {
+            &[]
+        } else {
+            &self.cells[(cz * self.cols + cx) as usize]
+        };
+        ids.iter().map(|&i| &self.items[i as usize])
+    }
+}
+
+/// What a landscape lays out once for the whole map, its islands and lakes; heights are
+/// read from it.
+pub struct Plan<'a> {
+    land: &'a Landscape,
+    isles: Buckets<Isle>,
+    lakes: Buckets<Lake>,
+}
+
+impl Plan<'_> {
+    /// The ground height at a column, `x` and `z` counted from the map's corner.
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.sample(x, z).0
+    }
+
+    /// The ground height at a column, and the y of a lake's water over it when it is in a
+    /// lake above the sea.
+    pub fn sample(&self, x: f32, z: f32) -> (f32, Option<i32>) {
+        let h = self
+            .land
+            .height_from(self.land.elevation(x, z, Some(&self.isles)));
+        lake_at(&self.lakes, x, z, h)
+    }
+}
+
+/// How far in from its coast a column is on one placed island: up to its lift in the
+/// middle, below 0 past its shore.
+fn isle_height(isle: &Isle, x: f32, z: f32, coast: f32) -> f32 {
+    let wobble = isle.r * (0.25 + 0.35 * coast);
+    let wx = x + wobble * fbm(x / isle.r, z / isle.r, isle.seed, 4);
+    let wz = z + wobble * fbm(x / isle.r, z / isle.r, isle.seed ^ 0x77, 4);
+    let d = (wx - isle.x).hypot(wz - isle.z) / isle.r;
+    isle.lift * (1.0 - d.powf(1.6)) - 0.04
+}
+
+/// A lake's bed and the low ring of ground that holds its water in.
+fn lake_at(lakes: &Buckets<Lake>, x: f32, z: f32, h: f32) -> (f32, Option<i32>) {
+    let mut h = h;
+    let mut water = None;
+    for lake in lakes.near(x, z) {
+        let wobble = 1.0 + 0.25 * fbm(x / lake.r, z / lake.r, lake.seed, 3);
+        let d = (x - lake.x).hypot(z - lake.z) / (lake.r * wobble);
+        if d < 1.0 {
+            h = h.min(lake.surface - lake.depth * (1.0 - d * d));
+            if h < lake.surface {
+                water = Some(lake.surface as i32);
+            }
+        } else if d < 1.4 && h < lake.surface + 1.0 {
+            let rim = lake.surface + 1.0;
+            h = h.max(rim + (h - rim) * smoothstep(1.0, 1.4, d));
+        }
+    }
+    (h, water)
 }
 
 /// Blocks across the smallest hills.
@@ -121,6 +337,23 @@ impl Landscape {
         {
             return Err("the mountain size and shape must be 0 to 1".into());
         }
+        let shares = [
+            self.land,
+            self.spread,
+            self.coast,
+            self.beach,
+            self.lakes,
+            self.lake_size,
+            self.rivers,
+            self.river_width,
+            self.sea_floor,
+            self.flat,
+            self.plateaus,
+            self.valleys,
+        ];
+        if shares.iter().any(|v| !(0.0..=1.0).contains(v)) {
+            return Err("the land settings must be 0 to 1".into());
+        }
         if self.min_y < -63 || self.max_y > 319 {
             return Err("heights must stay between y -63 and y 319".into());
         }
@@ -133,9 +366,29 @@ impl Landscape {
         self.sea_level + (self.max_y - self.sea_level) * 3 / 4
     }
 
-    /// The ground height at a column, `x` and `z` counted from the map's corner.
+    /// The ground height at a column, `x` and `z` counted from the map's corner. Lays the
+    /// map out each time: to read many columns, use [`Landscape::plan`] once.
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        let e = self.elevation(x, z);
+        self.plan().height(x, z)
+    }
+
+    /// Lays out the islands and lakes once, to read heights from.
+    pub fn plan(&self) -> Plan<'_> {
+        let isles = Buckets::new(self.width, self.length, self.isles(), |i| {
+            (i.x, i.z, i.r * 1.8)
+        });
+        let lakes = Buckets::new(self.width, self.length, self.lake_list(&isles), |l| {
+            (l.x, l.z, l.r * 1.8)
+        });
+        Plan {
+            land: self,
+            isles,
+            lakes,
+        }
+    }
+
+    /// A height from an elevation: land above 0, up to 1 at `max_y`; sea below.
+    fn height_from(&self, e: f32) -> f32 {
         let sea = self.sea_level as f32;
         let y = if e >= 0.0 {
             sea + soft_top(e) * (self.max_y as f32 - sea)
@@ -143,6 +396,135 @@ impl Landscape {
             sea + e.max(-1.0) * (sea - self.min_y as f32)
         };
         y.clamp(self.min_y as f32, self.max_y as f32)
+    }
+
+    /// The islands in the sea, from their counts and spread.
+    fn isles(&self) -> Vec<Isle> {
+        let (w, l) = (self.width as f32, self.length as f32);
+        let side = w.max(l);
+        let extra = match self.kind {
+            Kind::Mountains | Kind::Hills => return Vec::new(),
+            Kind::Islands => 0,
+            _ => 1,
+        };
+        let counts = [
+            self.big_islands.min(MOST_ISLANDS[0]).saturating_sub(extra),
+            self.medium_islands.min(MOST_ISLANDS[1]),
+            self.small_islands.min(MOST_ISLANDS[2]),
+        ];
+        let sizes = [
+            ((side * 0.17).clamp(80.0, 1800.0), 0.9),
+            ((side * 0.07).clamp(30.0, 260.0), 0.6),
+            ((side * 0.028).clamp(10.0, 70.0), 0.35),
+        ];
+        let margin = (w.min(l) * 0.12).clamp(8.0, 320.0);
+        let spread = self.spread.clamp(0.0, 1.0);
+        // The chain islands follow: a gentle curve through the middle of the map.
+        let seed = self.seed ^ 0x15_1e;
+        let angle = hash(1, 2, seed) * std::f32::consts::PI;
+        let (dx, dz) = (angle.cos(), angle.sin());
+        let phase = hash(3, 4, seed) * std::f32::consts::TAU;
+        let chain = |s: f32| {
+            let bend = 0.12 * side * (s * std::f32::consts::TAU + phase).sin();
+            (
+                w / 2.0 + dx * s * side - dz * bend,
+                l / 2.0 + dz * s * side + dx * bend,
+            )
+        };
+        let mut out = Vec::new();
+        let mut n = 0u32;
+        for (size, (&count, &(radius, lift))) in counts.iter().zip(&sizes).enumerate() {
+            for _ in 0..count {
+                // A few tries for a spot in open sea, so islands round a main island
+                // don't fall on its land.
+                for t in 0..12 {
+                    n += 1;
+                    let u = |k: i32| hash(n as i32, k, seed ^ (size as u32 + 1));
+                    let r = radius * (0.7 + 0.6 * u(1));
+                    let (cx, cz) = chain(u(2) * 0.9 - 0.45);
+                    let jitter = 0.08 * side;
+                    let (cx, cz) = (cx + (u(3) - 0.5) * jitter, cz + (u(4) - 0.5) * jitter);
+                    let (ux, uz) = (u(5) * w, u(6) * l);
+                    let keep = r * 0.5 + margin;
+                    let x = (cx + (ux - cx) * spread).clamp(keep, (w - keep).max(keep));
+                    let z = (cz + (uz - cz) * spread).clamp(keep, (l - keep).max(keep));
+                    let at_sea = extra == 0 || self.elevation(x, z, None) < -0.08;
+                    if at_sea || t == 11 {
+                        if at_sea {
+                            out.push(Isle {
+                                x,
+                                z,
+                                r,
+                                lift: lift * (0.8 + 0.4 * u(7)),
+                                seed: seed ^ n.wrapping_mul(0x9e37),
+                            });
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The lakes, from how many and how big: each sits in a hollow on fairly gentle land
+    /// above the sea, its water a block under the lowest ground round it.
+    fn lake_list(&self, isles: &Buckets<Isle>) -> Vec<Lake> {
+        let amount = self.lakes.clamp(0.0, 1.0);
+        if amount <= 0.0 {
+            return Vec::new();
+        }
+        let (w, l) = (self.width as f32, self.length as f32);
+        let cell = 1100.0 + (170.0 - 1100.0) * amount;
+        let seed = self.seed ^ 0x1a_4e;
+        let sea = self.sea_level as f32;
+        let margin = (w.min(l) * 0.12).clamp(8.0, 320.0);
+        let base = |x: f32, z: f32| self.height_from(self.elevation(x, z, Some(isles)));
+        let mut out = Vec::new();
+        for cz in 0..(l / cell).ceil() as i32 {
+            for cx in 0..(w / cell).ceil() as i32 {
+                let u = |k: i32| hash(cx * 7 + k, cz, seed);
+                if u(0) > 0.3 + 0.7 * amount {
+                    continue;
+                }
+                let x = (cx as f32 + 0.15 + 0.7 * u(1)) * cell;
+                let z = (cz as f32 + 0.15 + 0.7 * u(2)) * cell;
+                let r = (8.0 + 56.0 * self.lake_size.clamp(0.0, 1.0)) * (0.6 + 0.8 * u(3));
+                if x < margin + r || z < margin + r || x > w - margin - r || z > l - margin - r {
+                    continue;
+                }
+                let centre = base(x, z);
+                if centre < sea + 3.0 {
+                    continue;
+                }
+                let rim: Vec<f32> = (0..6)
+                    .map(|k| {
+                        let a = k as f32 * std::f32::consts::TAU / 6.0;
+                        base(x + a.cos() * r * 1.25, z + a.sin() * r * 1.25)
+                    })
+                    .collect();
+                let (low, high) = rim
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+                // Too steep a slope would need a dam higher than the land round it.
+                if high - low > r * 1.6 + 6.0 {
+                    continue;
+                }
+                let surface = (low.min(centre) - 1.0).floor();
+                if surface < sea + 1.0 || surface > self.max_y as f32 - 2.0 {
+                    continue;
+                }
+                out.push(Lake {
+                    x,
+                    z,
+                    r,
+                    surface,
+                    depth: (r * 0.3).clamp(2.0, 14.0),
+                    seed: seed ^ ((cx as u32) << 16 | cz as u32),
+                });
+            }
+        }
+        out
     }
 
     /// Blocks across a mountain range, from the map's size and `mountain_size`.
@@ -203,13 +585,16 @@ impl Landscape {
     }
 
     /// Land is above 0 (1 is the highest peak), sea below it (-1 is the deepest sea).
-    fn elevation(&self, x: f32, z: f32) -> f32 {
+    /// `isles` adds the islands placed in the sea; without it, only the kind's own land.
+    fn elevation(&self, x: f32, z: f32, isles: Option<&Buckets<Isle>>) -> f32 {
         let seed = self.seed;
         let (w, l) = (self.width as f32, self.length as f32);
         let side = w.max(l);
-        // The map's own coordinates, bent a little so coasts aren't round.
+        let coast = self.coast.clamp(0.0, 1.0);
+        // The map's own coordinates, bent a little so coasts aren't round; more for a
+        // ragged coast.
         let (mx, mz) = (x / side, z / side);
-        let bend = 0.08;
+        let bend = 0.03 + 0.14 * coast;
         let wx = mx + bend * fbm(mx * 3.0, mz * 3.0, seed ^ 0x51, 4);
         let wz = mz + bend * fbm(mx * 3.0, mz * 3.0, seed ^ 0x52, 4);
         // From the middle: 0 there, 1 at the middle of each edge. `square` grows towards
@@ -222,10 +607,30 @@ impl Landscape {
         let big = |freq: f32, s: u32| fbm(wx * freq, wz * freq, seed ^ s, 5);
         let layers = (DETAIL.log2() - 1.0) as u32;
         let rough = 0.03 + 0.2 * self.roughness.clamp(0.0, 1.0);
-        let bumps = fbm(x / DETAIL, z / DETAIL, seed ^ 0x77, layers) * rough;
+        let flat = self.flat.clamp(0.0, 1.0);
+        let bumps = fbm(x / DETAIL, z / DETAIL, seed ^ 0x77, layers) * rough * (1.4 - 0.8 * flat);
         let peaks = self.mountains.clamp(0.0, 1.0);
         let size = self.range_size();
         let range = self.ranges(x, z, size);
+        let valley = 1.6 - 1.2 * self.valleys.clamp(0.0, 1.0);
+        // How much more or less land than the kind's own.
+        let more = (self.land.clamp(0.0, 1.0) - 0.5) * 0.45;
+        // Small bays and points along a ragged coast, and fjords cut into it.
+        let shore = |e: f32| {
+            let mut e = e + (coast - 0.35).max(0.0) * 0.3 * fbm(x / 70.0, z / 70.0, seed ^ 0xd1, 4);
+            let fjords = smoothstep(0.55, 1.0, coast);
+            if fjords > 0.0 && e > -0.05 {
+                let (fx, fz) = (
+                    x / 260.0 + 0.4 * fbm(x / 400.0, z / 400.0, seed ^ 0xd4, 3),
+                    z / 260.0 + 0.4 * fbm(x / 400.0, z / 400.0, seed ^ 0xd5, 3),
+                );
+                let channel = (1.0 - (gradient(fx, fz, seed ^ 0xd3) * 1.5).abs())
+                    .max(0.0)
+                    .powi(12);
+                e -= fjords * 0.7 * channel * (1.0 - smoothstep(0.05, 0.5, e));
+            }
+            e
+        };
         // Mountains stand on raised ground, so the land between two ridges stays high
         // instead of dropping back to the plains; this matters most on big maps, where
         // ranges are far apart.
@@ -235,19 +640,28 @@ impl Landscape {
             fbm(x / (size * 2.5), z / (size * 2.5), seed ^ 0x9b, 3),
         );
         // Land a little way in from the coast: low plains and hills near the sea, and
-        // mountains further in where `zone` allows them.
+        // mountains where `zone` and the place picked allow them.
         let land = |inland: f32, zone: f32| {
-            let low = inland.min(0.5) * 0.3;
-            let rise = smoothstep(0.02, 0.35, inland) * zone;
-            let base = 0.04 + 0.22 * peaks * massif;
+            let low = inland.min(0.5) * 0.3 * (1.25 - 0.5 * flat);
+            let rise = self.rise(x, z, inland, zone, size);
+            let base = (0.04 + 0.22 * peaks * massif) * valley;
             let e = low + rise * (base + (0.15 + 0.95 * peaks) * range) + bumps * 0.5;
+            let e = self.mesas(x, z, e, rise);
             self.cliffs(x, z, e, rise * range * 2.0)
         };
+        // The islands placed in the sea, as land a little way in from their coast.
+        let isle = |e: f32| match isles {
+            Some(isles) => isles
+                .near(x, z)
+                .map(|i| isle_height(i, x, z, coast) + more)
+                .fold(e, f32::max),
+            None => e,
+        };
 
-        match self.kind {
+        let e = match self.kind {
             Kind::Island => {
-                let e = 0.85 - 1.2 * round + 0.8 * big(3.0, 0x11) + bumps;
-                let e = self.fade_at_edges(x, z, e);
+                let e = 0.85 - 1.2 * round + 0.8 * big(3.0, 0x11) + bumps + more;
+                let e = self.fade_at_edges(x, z, isle(shore(e)));
                 if e > 0.0 {
                     let zone = smoothstep(-0.35, 0.25, big(1.5, 0x21) + 0.5 - round);
                     land(e, zone)
@@ -256,8 +670,8 @@ impl Landscape {
                 }
             }
             Kind::Islands => {
-                let e = 1.4 * big(6.0, 0x12) - 0.12 - 1.0 * (square - 0.85).max(0.0) + bumps;
-                let e = self.fade_at_edges(x, z, e);
+                let e = -0.28 + 0.1 * big(6.0, 0x12) + bumps * 0.3 + more;
+                let e = self.fade_at_edges(x, z, isle(shore(e)));
                 if e > 0.0 {
                     let zone = smoothstep(-0.3, 0.3, big(4.0, 0x22));
                     land(e * 1.3, zone * 0.8)
@@ -266,8 +680,8 @@ impl Landscape {
                 }
             }
             Kind::Continent => {
-                let e = 0.35 + 1.0 * big(2.5, 0x13) - 4.5 * (square - 0.8).max(0.0) + bumps;
-                let e = self.fade_at_edges(x, z, e);
+                let e = 0.35 + 1.0 * big(2.5, 0x13) - 4.5 * (square - 0.8).max(0.0) + bumps + more;
+                let e = self.fade_at_edges(x, z, isle(shore(e)));
                 if e > 0.0 {
                     let zone = smoothstep(-0.25, 0.3, big(1.8, 0x23));
                     land(e, zone)
@@ -276,22 +690,129 @@ impl Landscape {
                 }
             }
             Kind::Mountains => {
-                let valleys = 0.03 + 0.12 * big(2.0, 0x14) + 0.2 * peaks * massif;
+                let valleys = 0.03 + 0.12 * big(2.0, 0x14) + 0.2 * peaks * massif * valley;
                 let e = valleys + (0.3 + 0.95 * peaks) * range + bumps * 1.3;
+                let e = self.mesas(x, z, e, range);
                 self.cliffs(x, z, e, range * 2.0)
             }
             Kind::Hills => {
                 let e = 0.12
                     + 0.22 * big(4.0, 0x15)
                     + 0.5 * fbm(x / 300.0, z / 300.0, seed ^ 0x16, 4).abs()
-                    + bumps * 0.8;
+                    + bumps * 0.8
+                    + more;
                 if e > 0.0 {
-                    e * (0.35 + 0.35 * peaks)
+                    self.mesas(x, z, e * (0.35 + 0.35 * peaks), 0.0)
                 } else {
                     e
                 }
             }
+            Kind::Atoll => {
+                // A ring of reef islands round a lagoon, low all round.
+                let ring = (round - 0.55).abs();
+                let reef = 0.08 - ring * 1.6 + 0.35 * big(5.0, 0x17) + more * 0.5;
+                let lagoon = if round < 0.55 { -0.04 } else { -0.5 };
+                let e = self.fade_at_edges(x, z, isle(shore(reef.max(lagoon))));
+                if e > 0.0 { e * 0.25 + bumps * 0.1 } else { e }
+            }
+            Kind::Volcano => {
+                let e = 0.7 - 1.3 * round + 0.5 * big(3.0, 0x18) + bumps + more;
+                let e = self.fade_at_edges(x, z, isle(shore(e)));
+                if e > 0.0 {
+                    // One cone in the middle, with gullies down its sides and a crater.
+                    let cone = (1.0 - round / 0.75).max(0.0).powf(2.0);
+                    let gullies = 0.1 * cone * (ridged(x / 90.0, z / 90.0, seed ^ 0x19) - 0.4);
+                    let crater = 1.0 - smoothstep(0.03, 0.07, round);
+                    let lowland = land(e * 0.5, 0.2);
+                    lowland * (1.0 - cone) + (0.3 + 0.6 * peaks) * (cone - 0.35 * crater) + gullies
+                } else {
+                    e
+                }
+            }
+        };
+        let e = self.rivers_at(x, z, e);
+        if e >= 0.0 {
+            // A wide beach is a flatter shore.
+            let b = self.beach.clamp(0.0, 1.0) * 0.08;
+            if b > 0.0 {
+                e * (0.25 + 0.75 * smoothstep(0.0, b, e))
+            } else {
+                e
+            }
+        } else {
+            // A shallow sea floor stays near the surface far out; a deep one drops away.
+            let p = 2f32.powf((0.5 - self.sea_floor.clamp(0.0, 1.0)) * 2.4);
+            -(-e).min(1.0).powf(p)
         }
+    }
+
+    /// How much mountains rise at a column, from where they should go.
+    fn rise(&self, x: f32, z: f32, inland: f32, zone: f32, size: f32) -> f32 {
+        let seed = self.seed;
+        match self.place {
+            Place::Middle => smoothstep(0.02, 0.35, inland) * zone,
+            Place::Coast => {
+                smoothstep(0.0, 0.06, inland)
+                    * (1.0 - 0.85 * smoothstep(0.25, 0.6, inland))
+                    * zone.max(0.6)
+            }
+            Place::Scattered => {
+                let patches = fbm(x / (size * 1.3), z / (size * 1.3), seed ^ 0xb1, 3);
+                smoothstep(0.02, 0.2, inland) * smoothstep(0.05, 0.45, patches)
+            }
+            Place::Spine => {
+                let (w, l) = (self.width as f32, self.length as f32);
+                let side = w.max(l);
+                let angle = hash(5, 6, seed ^ 0x5b) * std::f32::consts::PI;
+                let (dx, dz) = (angle.cos(), angle.sin());
+                let (rx, rz) = (x - w / 2.0, z - l / 2.0);
+                let along = (rx * dx + rz * dz) / side;
+                let across = (-rx * dz + rz * dx) / side;
+                let wave = 0.1 * (along * 7.0 + hash(7, 8, seed) * 6.0).sin()
+                    + 0.04 * fbm(along * 6.0, 0.5, seed ^ 0x5c, 3);
+                let d = (across - wave).abs();
+                smoothstep(0.02, 0.2, inland) * (1.0 - smoothstep(0.04, 0.17, d))
+            }
+        }
+    }
+
+    /// Flat-topped hills with cliff sides on the land outside the mountains.
+    fn mesas(&self, x: f32, z: f32, e: f32, rise: f32) -> f32 {
+        let amount = self.plateaus.clamp(0.0, 1.0);
+        if amount <= 0.0 || e <= 0.03 {
+            return e;
+        }
+        let mask = smoothstep(-0.15, 0.25, fbm(x / 700.0, z / 700.0, self.seed ^ 0xc5, 3))
+            * (1.0 - rise.min(1.0));
+        // Raise blocks of land, then cut the heights into flat tops with steep sides.
+        let blocks = smoothstep(-0.05, 0.35, fbm(x / 260.0, z / 260.0, self.seed ^ 0xc6, 4));
+        let e = e + amount * mask * 0.3 * blocks;
+        let step = 0.06;
+        let t = e / step;
+        let stepped = (t.floor() + smoothstep(0.6, 0.9, t.fract())) * step;
+        e + (stepped - e) * (0.4 + 0.6 * amount) * mask
+    }
+
+    /// Rivers: winding channels cut down to the sea through the land, in shallow valleys.
+    fn rivers_at(&self, x: f32, z: f32, e: f32) -> f32 {
+        let amount = self.rivers.clamp(0.0, 1.0);
+        if amount <= 0.0 || e <= 0.0 {
+            return e;
+        }
+        let seed = self.seed ^ 0xe1;
+        let scale = 1600.0 + (380.0 - 1600.0) * amount;
+        let (wx, wz) = (
+            x + 0.3 * scale * fbm(x / scale * 2.0, z / scale * 2.0, seed ^ 1, 3),
+            z + 0.3 * scale * fbm(x / scale * 2.0, z / scale * 2.0, seed ^ 2, 3),
+        );
+        let n = fbm(wx / scale, wz / scale, seed, 3).abs();
+        let width = 4.0 + 14.0 * self.river_width.clamp(0.0, 1.0);
+        let w = width / scale * 0.9;
+        // The channel, cut a little under the sea, and the low valley round it.
+        let bed = -0.02;
+        let channel = smoothstep(w * 0.5, w * 1.6, n);
+        let valley = 0.55 + 0.45 * smoothstep(w, w * 7.0, n);
+        bed + (e * valley - bed) * channel
     }
 
     /// Pushes land down into shallow sea over the last stretch before the map's edge, so
@@ -315,28 +836,44 @@ impl Landscape {
 
     /// The heights of `count` rows from row `first`, in row order (x first).
     pub fn rows(&self, first: usize, count: usize) -> Vec<f32> {
+        self.rows_with_water(first, count).0
+    }
+
+    /// Like [`Landscape::rows`], with the y of each column's lake water above the sea, or
+    /// `None` where there is none.
+    pub fn rows_with_water(&self, first: usize, count: usize) -> (Vec<f32>, Vec<Option<i32>>) {
+        let plan = self.plan();
         let w = self.width;
         (0..w * count)
             .into_par_iter()
-            .map(|i| self.height((i % w) as f32 + 0.5, (first + i / w) as f32 + 0.5))
-            .collect()
+            .map(|i| plan.sample((i % w) as f32 + 0.5, (first + i / w) as f32 + 0.5))
+            .unzip()
     }
 
     /// The heights on a grid at most `size` cells across, for a quick look: each cell is
     /// the height at its middle column. Gives the grid's width, length and heights.
     pub fn preview(&self, size: usize) -> (usize, usize, Vec<f32>) {
+        let (pw, pl, heights, _) = self.preview_with_water(size);
+        (pw, pl, heights)
+    }
+
+    /// Like [`Landscape::preview`], with the y of lake water in each cell, NaN where there
+    /// is none.
+    pub fn preview_with_water(&self, size: usize) -> (usize, usize, Vec<f32>, Vec<f32>) {
+        let plan = self.plan();
         let step = (self.width.max(self.length) as f32 / size.max(1) as f32).max(1.0);
         let pw = ((self.width as f32 / step).round() as usize).max(1);
         let pl = ((self.length as f32 / step).round() as usize).max(1);
-        let heights = (0..pw * pl)
+        let (heights, water) = (0..pw * pl)
             .into_par_iter()
             .map(|i| {
                 let x = ((i % pw) as f32 + 0.5) * self.width as f32 / pw as f32;
                 let z = ((i / pw) as f32 + 0.5) * self.length as f32 / pl as f32;
-                self.height(x, z)
+                let (h, w) = plan.sample(x, z);
+                (h, w.map_or(f32::NAN, |w| w as f32))
             })
-            .collect();
-        (pw, pl, heights)
+            .unzip();
+        (pw, pl, heights, water)
     }
 }
 
@@ -444,6 +981,12 @@ fn hash(x: i32, z: i32, seed: u32) -> f32 {
     h = h.wrapping_mul(0x5bd1_e995);
     h ^= h >> 15;
     (h & 0x00ff_ffff) as f32 / 0x0100_0000 as f32
+}
+
+/// Patches for painting, such as where forests grow: about -1 to 1, changing over
+/// `scale` blocks.
+pub fn patches(x: f32, z: f32, scale: f32, seed: u32) -> f32 {
+    fbm(x / scale, z / scale, seed, 3)
 }
 
 #[cfg(test)]
@@ -580,17 +1123,18 @@ mod tests {
     /// Over the mountains (land above y 110): the middle slope in degrees, the share
     /// steeper than 60 degrees and the share above y 180.
     fn steepness(l: &Landscape) -> (f32, f32, f32) {
+        let plan = l.plan();
         let step = (l.width / 160).max(1);
         let (mut slopes, mut high) = (Vec::new(), 0);
         for z in (2..l.length - 2).step_by(step) {
             for x in (2..l.width - 2).step_by(step) {
                 let (fx, fz) = (x as f32 + 0.5, z as f32 + 0.5);
-                let y = l.height(fx, fz);
+                let y = plan.height(fx, fz);
                 if y < 110.0 {
                     continue;
                 }
-                let gx = (l.height(fx + 1.0, fz) - l.height(fx - 1.0, fz)) / 2.0;
-                let gz = (l.height(fx, fz + 1.0) - l.height(fx, fz - 1.0)) / 2.0;
+                let gx = (plan.height(fx + 1.0, fz) - plan.height(fx - 1.0, fz)) / 2.0;
+                let gz = (plan.height(fx, fz + 1.0) - plan.height(fx, fz - 1.0)) / 2.0;
                 slopes.push(gx.hypot(gz).atan().to_degrees());
                 high += usize::from(y > 180.0);
             }

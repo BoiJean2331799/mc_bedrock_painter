@@ -40,6 +40,22 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    size left for smaller, steeper mountains.
    Islands and continents always
    fade into shallow sea before the map's edge, so no coast is cut off by the border.
+   **Start from** sets every slider for a kind of place: Archipelago, Tropical atoll, Fjord
+   coast, Alpine lakes, Volcanic island, River plains or Badlands mesas. The kinds of land also
+   include an atoll (a ring of reef islands round a lagoon) and a volcano island with a crater.
+   Folding groups under the picture give finer control:
+   - **Islands and coast:** how many big, medium and small islands; land share (mostly sea
+     to mostly land); islands in one chain or spread out; a smooth or ragged coastline with
+     bays and fjords; beach width.
+   - **Water:** how many lakes and how big (lakes sit in hollows, mountain lakes too, with
+     their water above the sea); how many rivers and how wide; a shallow or deep sea floor.
+   - **Land shape:** how much flat land; plateaus and mesas; where the mountains go (the
+     middle, the coast, scattered or one long spine); valley depth.
+   - **Painting:** paints the new map as it is made, with sliders for sand by the water,
+     forests on the lower hills (oak and birch low down, spruce higher), bare stone on
+     steep and high ground, and how far down snow comes. **Dry land** paints red sand,
+     terracotta and acacia in the badlands biome instead. All of it is ordinary paint you
+     can change after.
 2. Paint with the left mouse button. Hold it still to keep working.
    - **Raise** and **Lower** add or remove ground; **Smooth** evens out bumps;
      **Flatten** levels to the height where the stroke started; **Noise** adds rough bumps;
@@ -278,8 +294,11 @@ cargo run --release -p bpaint -- project update island.bpaint "worlds/Painter Is
 export leaves a `bedrock_painter.txt` in the world with a fingerprint of each chunk). Chunks
 players built in stay as they are, unless you painted over them.
 
-`project new --generate` takes a kind of land (island, islands, continent, mountains or
-hills) and `--seed`, `--size WxL`, `--min-y`, `--max-y`, `--sea-level`, `--roughness 0-1` and `--mountains 0-1`;
+`project new --generate` takes a kind of land (island, islands, continent, mountains, hills,
+atoll or volcano) or a ready-made place (archipelago, fjords, alpine, river-plains, mesas, or
+atoll and volcano with `--preset`), and `--seed`, `--size WxL`, `--min-y`, `--max-y`,
+`--sea-level`, `--roughness 0-1`, `--mountains 0-1` and the finer settings listed by
+`bpaint` (`--islands 2,5,20`, `--lakes 0.6`, `--place spine`, `--auto-paint`, `--dry` and more);
 `landscape` saves the same land as a 16-bit heightmap instead. `project heightmap` saves a
 project's ground as a heightmap and says which y black and white stand for.
 

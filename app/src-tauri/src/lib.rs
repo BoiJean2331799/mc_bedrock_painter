@@ -7,6 +7,7 @@ mod textures;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use project::newmap::{AutoPaint, land_presets as land_presets_list};
 use project::{
     Area, Dab, Erosion, Fade, Footprint, Ground, Mask, Mode, ObjectKind, ObjectSet, Outline, Paint,
     PaintDab, Placement, Preset, Project, Settings, Shape, StructureInfo, TILE, Tool,
@@ -17,7 +18,7 @@ use tauri::ipc::Response;
 use terrain::Heightmap;
 use terrain::caves::Cave;
 use terrain::erode::{Hydraulic, Thermal, talus_for_angle};
-use terrain::landscape::{Kind as LandKind, Landscape};
+use terrain::landscape::{Kind as LandKind, Landscape, Place};
 use terrain::paint::{BIOMES, Feature, TERRAINS};
 
 #[derive(Default)]
@@ -218,8 +219,8 @@ async fn new_flat(
     .await
 }
 
-/// A made-up landscape, as the New dialog's Generate tab gives it.
-#[derive(Deserialize)]
+/// A made-up landscape, as the New dialog's Generate tab gives it (see [`Landscape`]).
+#[derive(Serialize, Deserialize)]
 struct LandOptions {
     kind: String,
     seed: u32,
@@ -232,6 +233,22 @@ struct LandOptions {
     mountains: f32,
     mountain_size: f32,
     mountain_shape: f32,
+    land: f32,
+    big_islands: u32,
+    medium_islands: u32,
+    small_islands: u32,
+    spread: f32,
+    coast: f32,
+    beach: f32,
+    lakes: f32,
+    lake_size: f32,
+    rivers: f32,
+    river_width: f32,
+    sea_floor: f32,
+    flat: f32,
+    plateaus: f32,
+    place: String,
+    valleys: f32,
 }
 
 impl LandOptions {
@@ -248,9 +265,57 @@ impl LandOptions {
             mountains: self.mountains,
             mountain_size: self.mountain_size,
             mountain_shape: self.mountain_shape,
+            land: self.land,
+            big_islands: self.big_islands,
+            medium_islands: self.medium_islands,
+            small_islands: self.small_islands,
+            spread: self.spread,
+            coast: self.coast,
+            beach: self.beach,
+            lakes: self.lakes,
+            lake_size: self.lake_size,
+            rivers: self.rivers,
+            river_width: self.river_width,
+            sea_floor: self.sea_floor,
+            flat: self.flat,
+            plateaus: self.plateaus,
+            place: Place::from_name(&self.place).ok_or("unknown place for mountains")?,
+            valleys: self.valleys,
         };
         land.check()?;
         Ok(land)
+    }
+
+    fn from_landscape(l: &Landscape) -> LandOptions {
+        LandOptions {
+            kind: l.kind.name().into(),
+            seed: l.seed,
+            width: l.width,
+            length: l.length,
+            min_y: l.min_y,
+            max_y: l.max_y,
+            sea_level: l.sea_level,
+            roughness: l.roughness,
+            mountains: l.mountains,
+            mountain_size: l.mountain_size,
+            mountain_shape: l.mountain_shape,
+            land: l.land,
+            big_islands: l.big_islands,
+            medium_islands: l.medium_islands,
+            small_islands: l.small_islands,
+            spread: l.spread,
+            coast: l.coast,
+            beach: l.beach,
+            lakes: l.lakes,
+            lake_size: l.lake_size,
+            rivers: l.rivers,
+            river_width: l.river_width,
+            sea_floor: l.sea_floor,
+            flat: l.flat,
+            plateaus: l.plateaus,
+            place: l.place.name().into(),
+            valleys: l.valleys,
+        }
     }
 }
 
@@ -260,23 +325,57 @@ struct LandPreview {
     length: usize,
     /// Heights in whole blocks, in row order.
     heights: Vec<i16>,
+    /// The y of lake water above the sea in each cell, or none.
+    lakes: Vec<Option<i16>>,
 }
 
 /// A quick look at a made-up landscape, at most `size` cells across.
 #[tauri::command(async)]
 fn landscape_preview(land: LandOptions, size: usize) -> Result<LandPreview, String> {
-    let (width, length, heights) = land.landscape()?.preview(size.clamp(16, 1024));
+    let (width, length, heights, water) =
+        land.landscape()?.preview_with_water(size.clamp(16, 1024));
     Ok(LandPreview {
         width,
         length,
         heights: heights.iter().map(|&h| h.round() as i16).collect(),
+        lakes: water
+            .iter()
+            .map(|&w| (!w.is_nan()).then_some(w as i16))
+            .collect(),
     })
+}
+
+#[derive(Serialize)]
+struct LandPresetOut {
+    id: &'static str,
+    name: &'static str,
+    land: LandOptions,
+    paint: AutoPaint,
+}
+
+/// The ready-made kinds of place for a new map, and the defaults as "custom".
+#[tauri::command]
+fn land_presets() -> Vec<LandPresetOut> {
+    std::iter::once(LandPresetOut {
+        id: "custom",
+        name: "Custom",
+        land: LandOptions::from_landscape(&Landscape::default()),
+        paint: AutoPaint::default(),
+    })
+    .chain(land_presets_list().into_iter().map(|p| LandPresetOut {
+        id: p.id,
+        name: p.name,
+        land: LandOptions::from_landscape(&p.land),
+        paint: p.paint,
+    }))
+    .collect()
 }
 
 #[tauri::command]
 async fn new_generated(
     state: State<'_, Shared>,
     land: LandOptions,
+    paint: AutoPaint,
     name: String,
     snow_line: Option<i32>,
 ) -> Result<Info, String> {
@@ -286,10 +385,11 @@ async fn new_generated(
         let settings = Settings {
             name,
             sea_level: land.sea_level,
-            snow_line: Some(snow_line.unwrap_or(land.snow_line())),
+            snow_line: snow_line.or((!paint.on).then(|| land.snow_line())),
             ..Settings::default()
         };
-        let project = Project::generated(settings, &land).map_err(|e| e.to_string())?;
+        let project =
+            Project::generated_painted(settings, &land, &paint).map_err(|e| e.to_string())?;
         let info = info_of(&project);
         lock(&state).project = Some(project);
         Ok(info)
@@ -1706,6 +1806,7 @@ pub fn run() {
             new_from_heightmap,
             new_flat,
             landscape_preview,
+            land_presets,
             new_generated,
             export_heightmap,
             open_project,

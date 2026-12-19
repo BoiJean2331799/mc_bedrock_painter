@@ -173,7 +173,7 @@ export interface PackInfo {
 
 /** A made-up landscape (see terrain::landscape). */
 export interface LandOptions {
-  kind: "island" | "islands" | "continent" | "mountains" | "hills";
+  kind: "island" | "islands" | "continent" | "mountains" | "hills" | "atoll" | "volcano";
   seed: number;
   width: number;
   length: number;
@@ -188,6 +188,43 @@ export interface LandOptions {
   mountain_size: number;
   /** 0 (round) through 0.5 (sharp ridges) to 1 (jagged). */
   mountain_shape: number;
+  /** How much of the map is land, 0 to 1; 0.5 is the kind's own. */
+  land: number;
+  big_islands: number;
+  medium_islands: number;
+  small_islands: number;
+  /** 0 (one chain) to 1 (spread out). */
+  spread: number;
+  /** 0 (smooth) to 1 (ragged, with fjords). */
+  coast: number;
+  beach: number;
+  lakes: number;
+  lake_size: number;
+  rivers: number;
+  river_width: number;
+  /** 0 (shallow lagoons) to 1 (a quick drop to deep water). */
+  sea_floor: number;
+  flat: number;
+  plateaus: number;
+  place: "middle" | "coast" | "scattered" | "spine";
+  valleys: number;
+}
+
+/** Painting done on a new map, each amount 0 to 1. */
+export interface AutoPaint {
+  on: boolean;
+  sand: number;
+  forests: number;
+  cliffs: number;
+  snow: number;
+  dry: boolean;
+}
+
+export interface LandPreset {
+  id: string;
+  name: string;
+  land: LandOptions;
+  paint: AutoPaint;
 }
 
 export interface LandPreview {
@@ -195,6 +232,8 @@ export interface LandPreview {
   length: number;
   /** Whole-block heights in row order. */
   heights: number[];
+  /** The y of lake water above the sea in each cell, or null. */
+  lakes: (number | null)[];
 }
 
 export interface ExportReport {
@@ -412,8 +451,9 @@ export const api = {
   exportHeightmap: (path: string) => invoke<[number, number]>("export_heightmap", { path }),
   landscapePreview: (land: LandOptions, size: number) =>
     invoke<LandPreview>("landscape_preview", { land, size }),
-  newGenerated: (land: LandOptions, name: string, snowLine: number | null) =>
-    invoke<Info>("new_generated", { land, name, snowLine }),
+  landPresets: () => invoke<LandPreset[]>("land_presets"),
+  newGenerated: (land: LandOptions, paint: AutoPaint, name: string, snowLine: number | null) =>
+    invoke<Info>("new_generated", { land, paint, name, snowLine }),
   updateWorld: (path: string) => invoke<UpdateReport>("update_world", { path }),
 };
 

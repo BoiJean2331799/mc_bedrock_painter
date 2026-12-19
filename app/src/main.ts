@@ -13,7 +13,9 @@ import {
   type Fade,
   type Ground,
   type Info,
+  type AutoPaint,
   type LandOptions,
+  type LandPreset,
   type Mode,
   type ObjectSet,
   type ObjectSets,
@@ -932,6 +934,207 @@ newForm.querySelectorAll<HTMLInputElement>("input[name=kind]").forEach((r) =>
   }),
 );
 
+// The finer generator settings, as sliders (0 to 100) in folding groups.
+type GenSlider = { name: string; label: string; tip: string; ends?: [string, string] };
+const GEN_GROUPS: { title: string; sliders: GenSlider[]; extra?: "counts" | "place" | "paint" }[] = [
+  {
+    title: "Islands and coast",
+    extra: "counts",
+    sliders: [
+      { name: "land_share", label: "Land share", tip: "How much of the map is land. The middle is the kind's own amount.", ends: ["Mostly sea", "Mostly land"] },
+      { name: "spread", label: "Islands", tip: "Islands in one curving chain, or spread over the whole map.", ends: ["In a chain", "Spread out"] },
+      { name: "coast", label: "Coastline", tip: "Smooth shores, or ragged ones with bays, inlets and (near the top) fjords.", ends: ["Smooth", "Ragged"] },
+      { name: "beach", label: "Beach width", tip: "How wide and flat the ground is where it meets the sea." },
+    ],
+  },
+  {
+    title: "Water",
+    sliders: [
+      { name: "lakes", label: "Lakes", tip: "How many lakes, including mountain lakes above the sea." },
+      { name: "lake_size", label: "Lake size", tip: "How big each lake is." },
+      { name: "rivers", label: "Rivers", tip: "How many rivers run from the hills to the sea." },
+      { name: "river_width", label: "River width", tip: "How wide each river is." },
+      { name: "sea_floor", label: "Sea floor", tip: "Shallow lagoons far out from the shore, or a quick drop to deep water.", ends: ["Shallow", "Deep"] },
+    ],
+  },
+  {
+    title: "Land shape",
+    extra: "place",
+    sliders: [
+      { name: "flat", label: "Flat land", tip: "How much land stays flat between the hills: wide plains at the top." },
+      { name: "plateaus", label: "Plateaus and mesas", tip: "Flat-topped hills with cliff sides, like badlands mesas." },
+      { name: "valleys", label: "Valley depth", tip: "How deep the land cuts between mountains." },
+    ],
+  },
+  {
+    title: "Painting",
+    extra: "paint",
+    sliders: [
+      { name: "paint_sand", label: "Sand", tip: "How far sand reaches up from the sea and lakes." },
+      { name: "paint_forests", label: "Forests", tip: "How much of the lower hills is forest: oak and birch low down, spruce higher up." },
+      { name: "paint_cliffs", label: "Bare stone", tip: "Stone, andesite and gravel on steep slopes and high ground." },
+      { name: "paint_snow", label: "Snow", tip: "How far down the mountains the snow comes." },
+    ],
+  },
+];
+const ISLAND_COUNTS: Record<LandOptions["kind"], [number, number, number]> = {
+  island: [1, 2, 6],
+  islands: [3, 10, 30],
+  continent: [1, 2, 4],
+  mountains: [0, 0, 0],
+  hills: [0, 0, 0],
+  atoll: [1, 3, 20],
+  volcano: [1, 1, 5],
+};
+{
+  const more = $("gen-more");
+  for (const g of GEN_GROUPS) {
+    const d = document.createElement("details");
+    const sum = document.createElement("summary");
+    sum.textContent = g.title;
+    d.append(sum);
+    const grid = document.createElement("div");
+    grid.className = "gen-grid";
+    if (g.extra === "counts") {
+      const counts = document.createElement("div");
+      counts.className = "counts wide";
+      counts.title = "Islands of each size in the sea. On one big island or a volcano, the first big island is the main one.";
+      for (const [name, label, max] of [["big_islands", "Big islands", 12], ["medium_islands", "Medium", 40], ["small_islands", "Small", 150]] as const) {
+        const l = document.createElement("label");
+        l.className = "field";
+        l.innerHTML = `${label} <input name="${name}" type="number" min="0" max="${max}" step="1" />`;
+        counts.append(l);
+      }
+      grid.append(counts);
+    }
+    if (g.extra === "paint") {
+      const l = document.createElement("label");
+      l.className = "check wide";
+      l.innerHTML = `<input name="paint_on" type="checkbox" checked /> Paint the land as it is made`;
+      l.title = "Paints sand, forests, stone and snow on the new map. You can paint over all of it after.";
+      grid.append(l);
+    }
+    for (const sl of g.sliders) {
+      const l = document.createElement("label");
+      l.className = "slider";
+      l.title = sl.tip;
+      l.innerHTML = `<span>${sl.label} <output></output></span><input name="${sl.name}" type="range" min="0" max="100" />`;
+      grid.append(l);
+    }
+    if (g.extra === "place") {
+      const l = document.createElement("label");
+      l.className = "field";
+      l.title = "Where on the land the mountains rise.";
+      l.innerHTML = `Mountains go <select name="place">
+        <option value="middle">In the middle</option>
+        <option value="coast">Along the coast</option>
+        <option value="scattered">Scattered</option>
+        <option value="spine">In one long spine</option></select>`;
+      grid.append(l);
+    }
+    if (g.extra === "paint") {
+      const l = document.createElement("label");
+      l.className = "check wide";
+      l.innerHTML = `<input name="paint_dry" type="checkbox" /> Dry land: red sand, terracotta and acacia, in the badlands biome`;
+      grid.append(l);
+    }
+    d.append(grid);
+    more.append(d);
+  }
+}
+const sliderSpec = new Map(GEN_GROUPS.flatMap((g) => g.sliders).map((s) => [s.name, s]));
+function genInput(name: string): HTMLInputElement {
+  return newForm.elements.namedItem(name) as HTMLInputElement;
+}
+/** Shows a slider's value beside its name: a word at the ends, else the number. */
+function showSliderValue(name: string) {
+  const input = genInput(name);
+  const out = input.parentElement!.querySelector("output")!;
+  const v = Number(input.value);
+  const ends = sliderSpec.get(name)?.ends;
+  out.textContent = ends && v <= 10 ? ends[0] : ends && v >= 90 ? ends[1] : v === 0 ? "None" : String(v);
+}
+function setSlider(name: string, share: number) {
+  genInput(name).value = String(Math.round(share * 100));
+  showSliderValue(name);
+}
+for (const name of sliderSpec.keys()) {
+  genInput(name).addEventListener("input", () => showSliderValue(name));
+}
+/** Greys out island counts where the kind has no islands, and paint sliders when off. */
+function updateGenFields() {
+  const kind = (newForm.elements.namedItem("land") as HTMLSelectElement).value;
+  const noIslands = kind === "mountains" || kind === "hills";
+  for (const n of ["big_islands", "medium_islands", "small_islands", "spread"]) genInput(n).disabled = noIslands;
+  const on = genInput("paint_on").checked;
+  for (const n of ["paint_sand", "paint_forests", "paint_cliffs", "paint_snow", "paint_dry"]) genInput(n).disabled = !on;
+}
+function setIslandCounts(kind: LandOptions["kind"]) {
+  ISLAND_COUNTS[kind].forEach((v, i) => {
+    genInput(["big_islands", "medium_islands", "small_islands"][i]).value = String(v);
+  });
+}
+/** Puts a ready-made place's settings into the form, keeping the map's size, pattern
+ * and heights. */
+function applyLandPreset(p: LandPreset) {
+  const l = p.land;
+  (newForm.elements.namedItem("land") as HTMLSelectElement).value = l.kind;
+  (newForm.elements.namedItem("place") as HTMLSelectElement).value = l.place;
+  for (const [name, v] of [
+    ["roughness", l.roughness],
+    ["mountains", l.mountains],
+    ["mountain_size", l.mountain_size],
+    ["mountain_shape", l.mountain_shape],
+  ] as const) {
+    genInput(name).value = String(Math.round(v * 100));
+    genInput(name).dispatchEvent(new Event("input"));
+  }
+  setSlider("land_share", l.land);
+  for (const name of ["spread", "coast", "beach", "lakes", "lake_size", "rivers", "river_width", "sea_floor", "flat", "plateaus", "valleys"] as const) {
+    setSlider(name, l[name]);
+  }
+  genInput("big_islands").value = String(l.big_islands);
+  genInput("medium_islands").value = String(l.medium_islands);
+  genInput("small_islands").value = String(l.small_islands);
+  genInput("paint_on").checked = p.paint.on;
+  genInput("paint_dry").checked = p.paint.dry;
+  setSlider("paint_sand", p.paint.sand);
+  setSlider("paint_forests", p.paint.forests);
+  setSlider("paint_cliffs", p.paint.cliffs);
+  setSlider("paint_snow", p.paint.snow);
+  updateGenFields();
+  showLandPreview();
+}
+let landPresets: LandPreset[] = [];
+api.landPresets().then((list) => {
+  landPresets = list;
+  const select = $<HTMLSelectElement>("gen-preset");
+  select.innerHTML = "";
+  for (const p of list) select.add(new Option(p.name, p.id));
+  const custom = list.find((p) => p.id === "custom");
+  if (custom) applyLandPreset(custom);
+});
+$("gen-preset").addEventListener("change", () => {
+  const p = landPresets.find((p) => p.id === $<HTMLSelectElement>("gen-preset").value);
+  if (p) applyLandPreset(p);
+});
+(newForm.elements.namedItem("land") as HTMLSelectElement).addEventListener("change", () => {
+  setIslandCounts((newForm.elements.namedItem("land") as HTMLSelectElement).value as LandOptions["kind"]);
+  updateGenFields();
+});
+genInput("paint_on").addEventListener("change", updateGenFields);
+
+function autoPaint(): AutoPaint {
+  return {
+    on: genInput("paint_on").checked,
+    sand: num(newForm, "paint_sand") / 100,
+    forests: num(newForm, "paint_forests") / 100,
+    cliffs: num(newForm, "paint_cliffs") / 100,
+    snow: num(newForm, "paint_snow") / 100,
+    dry: genInput("paint_dry").checked,
+  };
+}
+
 // Generated land: a small picture of it redraws as the settings change.
 function landOptions(): LandOptions {
   return {
@@ -946,6 +1149,22 @@ function landOptions(): LandOptions {
     mountains: num(newForm, "mountains") / 100,
     mountain_size: num(newForm, "mountain_size") / 100,
     mountain_shape: num(newForm, "mountain_shape") / 100,
+    land: num(newForm, "land_share") / 100,
+    big_islands: Math.max(0, Math.floor(num(newForm, "big_islands"))) || 0,
+    medium_islands: Math.max(0, Math.floor(num(newForm, "medium_islands"))) || 0,
+    small_islands: Math.max(0, Math.floor(num(newForm, "small_islands"))) || 0,
+    spread: num(newForm, "spread") / 100,
+    coast: num(newForm, "coast") / 100,
+    beach: num(newForm, "beach") / 100,
+    lakes: num(newForm, "lakes") / 100,
+    lake_size: num(newForm, "lake_size") / 100,
+    rivers: num(newForm, "rivers") / 100,
+    river_width: num(newForm, "river_width") / 100,
+    sea_floor: num(newForm, "sea_floor") / 100,
+    flat: num(newForm, "flat") / 100,
+    plateaus: num(newForm, "plateaus") / 100,
+    place: (newForm.elements.namedItem("place") as HTMLSelectElement).value as LandOptions["place"],
+    valleys: num(newForm, "valleys") / 100,
   };
 }
 
@@ -968,15 +1187,23 @@ async function drawLandPreview() {
   }
   if (ask !== previewAsked) return; // a newer picture is on its way
   $("new-error").textContent = "";
-  const { width: w, length: l, heights: h } = p;
+  const { width: w, length: l, heights: h, lakes } = p;
   const img = new ImageData(w, l);
   const sea = land.sea_level;
-  const snow = sea + ((land.max_y - sea) * 3) / 4;
+  const paint = autoPaint();
+  // Where snow starts, as painting puts it (see AutoPaint::snow_line).
+  const snow = paint.on
+    ? sea + Math.round((land.max_y - sea) * (0.35 + 0.8 * (1 - paint.snow)))
+    : sea + ((land.max_y - sea) * 3) / 4;
+  const sandAbove = paint.on ? 1 + Math.floor(4 * paint.sand) : 2;
   const blocksPerCell = land.width / w;
   for (let i = 0; i < w * l; i++) {
     const y = h[i];
     let c: number[];
-    if (y <= sea) {
+    const lake = lakes[i];
+    if (lake !== null && y < lake) {
+      c = [60, 140, 225];
+    } else if (y <= sea) {
       const depth = Math.min(1, (sea - y) / Math.max(1, sea - land.min_y));
       c = [40 - 25 * depth, 110 - 60 * depth, 200 - 80 * depth];
     } else {
@@ -985,14 +1212,21 @@ async function drawLandPreview() {
       const below = i + w < h.length ? h[i + w] : y;
       const shade = clamp(1 + ((y - right) + (y - below)) * (0.5 / blocksPerCell), 0.6, 1.4);
       const t = (y - sea) / Math.max(1, snow - sea);
+      const dry = paint.on && paint.dry;
       const base =
-        y <= sea + 2
-          ? [220, 205, 150]
+        y <= sea + sandAbove && (!paint.on || paint.sand > 0)
+          ? dry
+            ? [190, 110, 50]
+            : [220, 205, 150]
           : y >= snow
             ? [240, 244, 248]
             : t < 0.55
-              ? [90, 160, 70]
-              : [140, 125, 100];
+              ? dry
+                ? [200, 120, 70]
+                : [90, 160, 70]
+              : dry
+                ? [160, 90, 60]
+                : [140, 125, 100];
       c = base.map((v) => v * shade);
     }
     img.data.set([c[0], c[1], c[2], 255], i * 4);
@@ -1009,8 +1243,10 @@ async function drawLandPreview() {
   ctx.drawImage(small, (canvas.width - dw) / 2, (canvas.height - dl) / 2, dw, dl);
 }
 
-for (const name of ["land", "seed", "roughness", "mountains", "mountain_size", "mountain_shape", "gen_width", "gen_length", "gen_min", "gen_max", "gen_sea"]) {
-  (newForm.elements.namedItem(name) as HTMLElement).addEventListener("input", showLandPreview);
+for (const name of ["land", "seed", "roughness", "mountains", "mountain_size", "mountain_shape", "gen_width", "gen_length", "gen_min", "gen_max", "gen_sea", "big_islands", "medium_islands", "small_islands", "place", "paint_on", "paint_dry", ...sliderSpec.keys()]) {
+  const el = newForm.elements.namedItem(name) as HTMLElement;
+  el.addEventListener("input", showLandPreview);
+  el.addEventListener("change", showLandPreview);
 }
 $("gen-rough").addEventListener("input", () => {
   $("gen-rough-out").textContent = $<HTMLInputElement>("gen-rough").value;
@@ -1116,7 +1352,7 @@ newForm.addEventListener("submit", async (e) => {
       return;
     }
     newDialog.close();
-    const next = await withBusy("Making the land…", () => api.newGenerated(land, name, null));
+    const next = await withBusy("Making the land…", () => api.newGenerated(land, autoPaint(), name, null));
     if (next) loaded(next);
   } else {
     const width = num(newForm, "width");

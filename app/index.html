@@ -213,6 +213,9 @@
           <div class="gen">
             <canvas id="gen-preview" width="220" height="220" aria-label="How the land will look"></canvas>
             <div class="gen-side">
+              <label class="field" title="Sets every slider below for a kind of place. You can still change any of them after.">Start from
+                <select id="gen-preset"><option value="custom">Custom</option></select>
+              </label>
               <label class="field">Land
                 <select name="land">
                   <option value="island">One big island</option>
@@ -220,6 +223,8 @@
                   <option value="continent">Continent</option>
                   <option value="mountains">Mountains</option>
                   <option value="hills">Rolling hills</option>
+                  <option value="atoll">Atoll (ring of reef islands)</option>
+                  <option value="volcano">Volcano island</option>
                 </select>
               </label>
               <div class="row">
@@ -236,6 +241,7 @@
                 <input name="mountain_shape" id="gen-shape" type="range" min="0" max="100" value="50" /></label>
             </div>
           </div>
+          <div id="gen-more"></div>
           <div class="grid">
             <label class="field">Width (blocks) <input name="gen_width" type="number" value="1024" min="16" max="16384" /></label>
             <label class="field">Length (blocks) <input name="gen_length" type="number" value="1024" min="16" max="16384" /></label>

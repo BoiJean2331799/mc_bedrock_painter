@@ -14,6 +14,9 @@ pub const BIOME_LAYER: &str = "Biome";
 /// The layer saying where there are more or fewer resources than on the rest of the map
 /// (see [`terrain::resources::richness`]).
 pub const RESOURCES_LAYER: &str = "Resources";
+/// The layer saying where lakes above the sea are, and how high their water comes: 0 for
+/// none, else the y of the water is [`terrain::generate::LAKE_BASE`] plus the value.
+pub const LAKE_LAYER: &str = "Lake water";
 
 /// What a paint brush puts down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

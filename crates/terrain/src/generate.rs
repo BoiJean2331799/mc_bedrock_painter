@@ -217,7 +217,12 @@ pub struct Grid {
     pub caves: Vec<(Cave, Vec<u8>)>,
     /// How rich in resources each column is painted (see [`resources::richness`]).
     pub resources: Vec<u8>,
+    /// Lakes above the sea: 0 for none, else the y of the water is [`LAKE_BASE`] plus this.
+    pub lakes: Vec<u8>,
 }
+
+/// Lake water is kept as its height above this y, so lakes from y 64 to y 318 fit a byte.
+pub const LAKE_BASE: i32 = 63;
 
 impl Grid {
     /// A column with nothing in it.
@@ -282,6 +287,7 @@ impl Grid {
             custom_tops: self.custom_tops.clone(),
             caves: self.caves.iter().map(|(c, l)| (*c, cut(l))).collect(),
             resources: cut(&self.resources),
+            lakes: cut(&self.lakes),
         }
     }
 
@@ -515,6 +521,15 @@ fn build(
 
     let (w, h) = (grid.width as i32, grid.height as i32);
     let (x0, z0) = (grid.x0, grid.z0);
+    // The y the water comes up to over a column: the sea's, or a lake's above it.
+    let water_at = |px: i32, pz: i32| -> i32 {
+        let lake = Grid::value(&grid.lakes, grid.index(px, pz));
+        if lake == 0 {
+            settings.sea_level
+        } else {
+            settings.sea_level.max(LAKE_BASE + i32::from(lake))
+        }
+    };
     // Slope compares a column with its four neighbours; void and the grid's edge don't count.
     let ground_at = |px: i32, pz: i32| -> Option<(i32, Ground)> {
         let top = grid.at(px, pz)?.clamp(MIN_Y + 1, MAX_Y);
@@ -524,6 +539,14 @@ fn build(
             .map(|n| (n.clamp(MIN_Y + 1, MAX_Y) - top).abs())
             .max()
             .unwrap_or(0);
+        let level = water_at(px, pz);
+        if top < level && level > settings.sea_level {
+            // A lake bed, as deep under its water as a sea bed would be under the sea.
+            return Some((
+                top,
+                rules.ground(settings.sea_level - (level - top), slope, false),
+            ));
+        }
         let near_water = rules.low(top)
             && rules.near_water(px, pz, |x, z| {
                 grid.at(x, z).map(|t| t.clamp(MIN_Y + 1, MAX_Y))
@@ -561,10 +584,10 @@ fn build(
         for (kind, layer) in &grid.caves {
             painted[Cave::ALL.iter().position(|k| k == kind).unwrap_or(0)] = Grid::value(layer, i);
         }
-        let wet = top < settings.sea_level
+        let wet = top < water_at(px, pz)
             || [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
                 grid.at(px + dx, pz + dz)
-                    .is_some_and(|t| t < settings.sea_level)
+                    .is_some_and(|t| t < water_at(px + dx, pz + dz))
             });
         (settings.caves.amounts(painted), wet)
     };
@@ -597,10 +620,10 @@ fn build(
                         top,
                         ground,
                         &ids,
-                        settings.sea_level,
+                        water_at(px, pz),
                     );
                     let t = terrain_at(px, pz);
-                    let dry = top >= settings.sea_level;
+                    let dry = top >= water_at(px, pz);
                     if let Some(kind) = (t as usize).checked_sub(1).filter(|&i| i < TERRAINS.len())
                     {
                         // The painted type replaces the top block and the soil under it.
@@ -719,7 +742,7 @@ fn build(
                         let Some((top, _)) = ground_at(px, pz) else {
                             continue;
                         };
-                        if top < settings.sea_level || opened(px, pz, top) {
+                        if top < water_at(px, pz) || opened(px, pz, top) {
                             continue;
                         }
                         let (log, leaves) = painted.log_and_leaves(*feature);
@@ -778,7 +801,7 @@ fn build(
                         let Some((top, _)) = ground_at(px, pz) else {
                             continue;
                         };
-                        if top < settings.sea_level || opened(px, pz, top) {
+                        if top < water_at(px, pz) || opened(px, pz, top) {
                             continue;
                         }
                         let lying = *feature == Feature::FallenLogs;
@@ -792,7 +815,7 @@ fn build(
                                 continue;
                             };
                             // Nothing goes under water or on a column opened by a cave.
-                            if own < settings.sea_level || opened(x - x0, z - z0, own) {
+                            if own < water_at(x - x0, z - z0) || opened(x - x0, z - z0, own) {
                                 continue;
                             }
                             let (lx, lz) = ((x - bx) as usize, (z - bz) as usize);
@@ -1303,6 +1326,7 @@ mod tests {
             custom_tops: Vec::new(),
             caves: vec![(Cave::ALL[0], layer(&|_, z| if z > 60 { 255 } else { 0 }))],
             resources: layer(&|x, _| if x > 90 { 255 } else { 0 }),
+            lakes: Vec::new(),
         }
     }
 

@@ -34,7 +34,8 @@ use std::process::ExitCode;
 
 use bedrock::{Beyond, Export, GameMode, Target, World, blocks};
 use project::Project;
-use terrain::landscape::{Kind as LandKind, Landscape};
+use project::newmap::{AutoPaint, land_presets};
+use terrain::landscape::{Kind as LandKind, Landscape, Place};
 use terrain::{Heightmap, Settings};
 
 fn main() -> ExitCode {
@@ -79,9 +80,16 @@ const USAGE: &str = "usage:
   bpaint check DIR
 OUTPUT: --out DIR | --mcworld FILE | --zip FILE [--zip-folder NAME]
 B (past the map edge): void | ocean | plain | normal
-K (kind of land): island | islands | continent | mountains | hills
+K (kind of land): island | islands | continent | mountains | hills | atoll | volcano,
+  or a ready-made place, painted too: archipelago | atoll | fjords | alpine | volcano
+  | river-plains | mesas (a kind's name means the kind; add --preset to pick the place)
 LAND: [--seed N] [--size WxL] [--min-y Y] [--max-y Y] [--sea-level Y] [--roughness 0-1] [--mountains 0-1]
-      [--mountain-size 0-1 (small and steep to huge)] [--mountain-shape 0-1 (round to jagged)]";
+      [--mountain-size 0-1 (small and steep to huge)] [--mountain-shape 0-1 (round to jagged)]
+      [--land 0-1] [--islands BIG,MEDIUM,SMALL] [--spread 0-1 (chain to spread out)]
+      [--coast 0-1 (smooth to ragged)] [--beach 0-1] [--lakes 0-1] [--lake-size 0-1]
+      [--rivers 0-1] [--river-width 0-1] [--sea-floor 0-1 (shallow to deep)] [--flat 0-1]
+      [--plateaus 0-1] [--place middle|coast|scattered|spine] [--valleys 0-1]
+      [--preset] [--auto-paint | --no-paint] [--sand 0-1] [--forests 0-1] [--cliffs 0-1] [--snow 0-1] [--dry]";
 
 /// Reads `--beyond`, if given.
 fn beyond(args: &[String]) -> Result<Option<Beyond>, String> {
@@ -327,11 +335,16 @@ fn project_new(args: &[String]) -> Result<(), String> {
         ));
     }
     if let Some(kind) = flag(args, "--generate") {
-        let land = landscape_options(args, kind)?;
+        let (land, paint) = landscape_options(args, kind)?;
+        let snow = if paint.on {
+            paint.snow_line(&land)
+        } else {
+            land.snow_line()
+        };
         let settings = project::Settings {
             name: flag(args, "--name").unwrap_or("Generated").to_string(),
             sea_level: land.sea_level,
-            snow_line: Some(number(args, "--snow-line", land.snow_line())?),
+            snow_line: Some(number(args, "--snow-line", snow)?),
             game_mode: if args.iter().any(|a| a == "--survival") {
                 project::Mode::Survival
             } else {
@@ -341,7 +354,8 @@ fn project_new(args: &[String]) -> Result<(), String> {
             ..project::Settings::default()
         };
         let start = std::time::Instant::now();
-        let mut project = Project::generated(settings, &land).map_err(|e| e.to_string())?;
+        let mut project =
+            Project::generated_painted(settings, &land, &paint).map_err(|e| e.to_string())?;
         project.save(&file).map_err(|e| e.to_string())?;
         println!(
             "Wrote project {} ({} x {} blocks of {}) in {:.1}s",
@@ -477,12 +491,33 @@ fn island(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads the landscape options (see USAGE) for a landscape of kind `kind`.
-fn landscape_options(args: &[String], kind: &str) -> Result<Landscape, String> {
-    let kind = LandKind::from_name(kind).ok_or_else(|| {
-        format!("the kind of land is island, islands, continent, mountains or hills, not {kind}")
-    })?;
-    let d = Landscape::default();
+/// Reads the landscape options (see USAGE) for a landscape of kind `kind`, which may also
+/// name a ready-made place; gives the painting to do on it too.
+fn landscape_options(args: &[String], kind: &str) -> Result<(Landscape, AutoPaint), String> {
+    let preset = args.iter().any(|a| a == "--preset") || LandKind::from_name(kind).is_none();
+    let (d, paint) = match land_presets().into_iter().find(|p| preset && p.id == kind) {
+        Some(p) => (p.land, p.paint),
+        None => {
+            let kind = LandKind::from_name(kind).ok_or_else(|| {
+                format!(
+                    "the kind of land is island, islands, continent, mountains, hills, atoll or \
+                     volcano, or a ready-made place, not {kind}"
+                )
+            })?;
+            let off = if args.iter().any(|a| a == "--auto-paint") {
+                AutoPaint::default()
+            } else {
+                AutoPaint::OFF
+            };
+            (
+                Landscape {
+                    kind,
+                    ..Landscape::default()
+                },
+                off,
+            )
+        }
+    };
     let (width, length) = match flag(args, "--size") {
         Some(size) => size
             .split_once('x')
@@ -490,8 +525,27 @@ fn landscape_options(args: &[String], kind: &str) -> Result<Landscape, String> {
             .ok_or_else(|| format!("--size needs WIDTHxLENGTH, like 2048x1024, got {size}"))?,
         None => (d.width, d.length),
     };
+    let islands = match flag(args, "--islands") {
+        Some(v) => {
+            let n: Vec<u32> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            match n[..] {
+                [big, medium, small] => [big, medium, small],
+                _ => {
+                    return Err(format!(
+                        "--islands needs BIG,MEDIUM,SMALL, like 1,4,20, got {v}"
+                    ));
+                }
+            }
+        }
+        None => [d.big_islands, d.medium_islands, d.small_islands],
+    };
+    let place = match flag(args, "--place") {
+        Some(v) => Place::from_name(v)
+            .ok_or_else(|| format!("--place is middle, coast, scattered or spine, not {v}"))?,
+        None => d.place,
+    };
     let land = Landscape {
-        kind,
+        kind: d.kind,
         seed: number(args, "--seed", d.seed)?,
         width,
         length,
@@ -502,9 +556,38 @@ fn landscape_options(args: &[String], kind: &str) -> Result<Landscape, String> {
         mountains: number(args, "--mountains", d.mountains)?,
         mountain_size: number(args, "--mountain-size", d.mountain_size)?,
         mountain_shape: number(args, "--mountain-shape", d.mountain_shape)?,
+        land: number(args, "--land", d.land)?,
+        big_islands: islands[0],
+        medium_islands: islands[1],
+        small_islands: islands[2],
+        spread: number(args, "--spread", d.spread)?,
+        coast: number(args, "--coast", d.coast)?,
+        beach: number(args, "--beach", d.beach)?,
+        lakes: number(args, "--lakes", d.lakes)?,
+        lake_size: number(args, "--lake-size", d.lake_size)?,
+        rivers: number(args, "--rivers", d.rivers)?,
+        river_width: number(args, "--river-width", d.river_width)?,
+        sea_floor: number(args, "--sea-floor", d.sea_floor)?,
+        flat: number(args, "--flat", d.flat)?,
+        plateaus: number(args, "--plateaus", d.plateaus)?,
+        place,
+        valleys: number(args, "--valleys", d.valleys)?,
     };
     land.check()?;
-    Ok(land)
+    let on = paint.on && !args.iter().any(|a| a == "--no-paint");
+    let paint = AutoPaint {
+        on,
+        sand: number(args, "--sand", paint.sand)?,
+        forests: number(args, "--forests", paint.forests)?,
+        cliffs: number(args, "--cliffs", paint.cliffs)?,
+        snow: number(args, "--snow", paint.snow)?,
+        dry: if args.iter().any(|a| a == "--dry") {
+            true
+        } else {
+            paint.dry
+        },
+    };
+    Ok((land, paint))
 }
 
 fn landscape(args: &[String]) -> Result<(), String> {
@@ -515,7 +598,7 @@ fn landscape(args: &[String]) -> Result<(), String> {
             path.display()
         ));
     }
-    let land = landscape_options(args, flag(args, "--kind").unwrap_or("island"))?;
+    let (land, _) = landscape_options(args, flag(args, "--kind").unwrap_or("island"))?;
     let span = (land.max_y - land.min_y) as f32;
     let values = land
         .heights()

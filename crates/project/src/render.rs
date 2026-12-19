@@ -147,6 +147,7 @@ impl Project {
         };
         let plants = sample(self, self.layer_id(Feature::Plants.name()))?;
         let resources = sample(self, self.layer_id(crate::paint::RESOURCES_LAYER))?;
+        let lakes = sample(self, self.layer_id(crate::paint::LAKE_LAYER))?;
         let mut caves = Vec::new();
         for c in Cave::ALL {
             if let Some(v) = sample(self, self.layer_id(c.name()))? {
@@ -329,12 +330,17 @@ impl Project {
                 let nw = at(-1, -1).unwrap_or(h);
                 let se = at(1, 1).unwrap_or(h);
                 let slope = (se - nw) / (2.0 * step as f32);
+                let j = pz * size + px;
+                // Lakes above the sea show as water at their own level.
+                let sea = match lakes.as_ref().map_or(0, |l| l[j]) {
+                    0 => sea,
+                    v => sea.max((terrain::generate::LAKE_BASE + i32::from(v)) as f32),
+                };
                 let shade = if h < sea {
                     1.0
                 } else {
                     (1.0 + slope * 0.9).clamp(0.45, 1.35)
                 };
-                let j = pz * size + px;
                 let mut c = colour(h, sea, snow);
                 let painted = terrain.as_ref().map_or(0, |t| t[j]);
                 if let Some(own) = self.ground_colour(painted) {

@@ -18,6 +18,7 @@ pub mod brush;
 pub mod colours;
 pub mod erode;
 pub mod export;
+pub mod newmap;
 pub mod objects;
 pub mod open_world;
 pub mod paint;
@@ -438,17 +439,54 @@ impl Project {
 
     /// A project holding a made-up landscape, centred on x = 0, z = 0.
     pub fn generated(settings: Settings, land: &terrain::landscape::Landscape) -> Result<Self> {
+        Project::generated_painted(settings, land, &newmap::AutoPaint::OFF)
+    }
+
+    /// A made-up landscape, painted as `auto` says (see [`newmap`]). With painting on and
+    /// no snow line in `settings`, snow starts where `auto` puts it.
+    pub fn generated_painted(
+        settings: Settings,
+        land: &terrain::landscape::Landscape,
+        auto: &newmap::AutoPaint,
+    ) -> Result<Self> {
         land.check().map_err(Error::Format)?;
+        let mut settings = settings;
+        if auto.on && settings.snow_line.is_none() {
+            settings.snow_line = Some(auto.snow_line(land));
+        }
         let mut project = Project::new(settings);
         let (x0, z0) = (-(land.width as i32 / 2), -(land.length as i32 / 2));
-        // A band of rows at a time, so the heights are never all in memory twice.
+        let margin = if auto.on { auto.margin() } else { 0 };
+        // A band of rows at a time, so the heights are never all in memory twice. Painting
+        // looks a few rows past the band, so those come too.
         for first in (0..land.length).step_by(TILE) {
             let count = TILE.min(land.length - first);
-            let heights = land.rows(first, count);
-            for (i, &h) in heights.iter().enumerate() {
+            let from = first.saturating_sub(margin);
+            let to = (first + count + margin).min(land.length);
+            let (heights, water) = land.rows_with_water(from, to - from);
+            let band = (first - from) * land.width..(first - from + count) * land.width;
+            for (i, (&h, &lake)) in heights[band.clone()].iter().zip(&water[band]).enumerate() {
                 let (px, pz) = (i % land.width, first + i / land.width);
-                project.set_height(x0 + px as i32, z0 + pz as i32, Some(h))?;
+                let (x, z) = (x0 + px as i32, z0 + pz as i32);
+                project.set_height(x, z, Some(h))?;
+                if let Some(level) = lake {
+                    let value = (level - terrain::generate::LAKE_BASE).clamp(0, 255) as u8;
+                    if value > 0 && (h.round() as i32) < level {
+                        let id = project.add_layer(paint::LAKE_LAYER);
+                        project.set_layer(x, z, id, value)?;
+                    }
+                }
             }
+            newmap::paint_band(
+                &mut project,
+                land,
+                auto,
+                (x0, z0),
+                from,
+                &heights,
+                &water,
+                (first, count),
+            )?;
         }
         Ok(project)
     }
@@ -1007,6 +1045,7 @@ impl Project {
             .filter_map(|c| named(c.name()).map(|l| (c, l)))
             .collect();
         let mut resources = named(paint::RESOURCES_LAYER);
+        let mut lakes = named(paint::LAKE_LAYER);
         for key in keys {
             let Some(tile) = self.tile(key)? else {
                 continue;
@@ -1028,6 +1067,7 @@ impl Project {
                         .chain(features.iter_mut().map(|(_, l)| l))
                         .chain(caves.iter_mut().map(|(_, l)| l))
                         .chain(resources.iter_mut())
+                        .chain(lakes.iter_mut())
                     {
                         values[i] = tile.layer(*id, lx, lz);
                     }
@@ -1045,6 +1085,7 @@ impl Project {
             features: features.into_iter().map(|(f, (_, v))| (f, v)).collect(),
             caves: caves.into_iter().map(|(c, (_, v))| (c, v)).collect(),
             resources: resources.map(|(_, v)| v).unwrap_or_default(),
+            lakes: lakes.map(|(_, v)| v).unwrap_or_default(),
             custom_tops: (0..self.ground_blocks.len())
                 .map(|i| self.ground_block(i))
                 .collect(),

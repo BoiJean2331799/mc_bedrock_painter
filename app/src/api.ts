@@ -397,7 +397,8 @@ export const api = {
     invoke<string>("make_brush", { name, png: Array.from(png) }),
   saveBrushPng: (path: string, png: Uint8Array) =>
     invoke<void>("save_brush_png", { path, png: Array.from(png) }),
-  /** Painted ground types (1 byte each, 0 for none) at the points `heights` uses. */
+  /** Painted ground types (1 byte each, 0 for none) at the points `heights` uses, then as
+   * many bytes of lake water (0 for none, else the water's y less 63). */
   paintSamples: (x0: number, z0: number, nx: number, nz: number, step: number) =>
     invoke<ArrayBuffer>("paint_samples", { x0, z0, nx, nz, step }),
   /** 12 bytes per tree: x, z (i32), ground y (i16), kind, 0. */

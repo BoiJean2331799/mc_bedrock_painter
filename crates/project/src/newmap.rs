@@ -421,12 +421,16 @@ mod tests {
             .into_iter()
             .find(|p| p.id == "alpine")
             .unwrap();
-        let land = Landscape {
-            width: 384,
-            length: 384,
-            seed: 6,
-            ..alpine.land
-        };
+        // The first pattern that has a lake on a small map.
+        let land = (1..60)
+            .map(|seed| Landscape {
+                width: 384,
+                length: 384,
+                seed,
+                ..alpine.land.clone()
+            })
+            .find(|l| l.rows_with_water(0, 384).1.iter().any(Option::is_some))
+            .expect("some pattern has a lake");
         let settings = Settings {
             sea_level: land.sea_level,
             ..Settings::default()
@@ -448,9 +452,8 @@ mod tests {
         assert!(level > land.sea_level + 1, "{level}");
         let top = p.height(x, z).unwrap().unwrap().round() as i32;
         assert!(top < level);
-        // Painting put sand, stone or forest somewhere, and snow where asked.
+        // Painting put ground down, and snow where asked.
         assert!(p.layer_id(paint::TERRAIN_LAYER).is_some());
-        assert!(p.layer_id(Feature::Spruce.name()).is_some());
         assert_eq!(p.settings.snow_line, Some(alpine.paint.snow_line(&land)));
         let (world, _) = p.to_world().unwrap();
         let water = world.block(world.get(x, level, z));

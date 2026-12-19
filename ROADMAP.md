@@ -187,8 +187,10 @@ Ideas suggested while building, worked on after the phases above.
   auto paint on create (beaches, forests, cliffs, snow). Built in New > Generate: a Start from list with the 7
   places, atoll and volcano kinds, four folding groups of sliders, and painting as the map is
   made (sand, forests, bare stone, snow, and dry badlands). Lakes above the sea keep their own
-  water level (a "Lake water" layer) in the world, on the map and in the preview. The 3D view
-  doesn't show lake water yet.
+  water level (a "Lake water" layer) in the world, on the map, in the preview and in the 3D
+  view. Dec 19 after John's screenshot: lake shores follow the land with bays and points (no
+  round cut with sheer walls), rivers no longer cut a channel through a lake bed, and rivers
+  through high land run in a valley instead of a slot.
 - **Done Dec 18, 2026.** Recheck resource amounts against Bedrock's own: at 100% ores, diorite, granite and
   andesite pockets and amethyst geodes still feel more common than in a vanilla world.
   (Suggested Dec 18, 2026) Checked against the Minecraft Wiki's ore tables: the veins per

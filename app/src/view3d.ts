@@ -70,6 +70,9 @@ const LAND: [number, [number, number, number]][] = [
 ];
 
 /** The colour of the smooth mesh at a height, in linear RGB for three.js. */
+/** Lake water is kept as its y less this (see terrain::generate::LAKE_BASE). */
+const LAKE_BASE = 63;
+
 function meshColour(h: number, sea: number, snow: number, out: THREE.Color) {
   let rgb: [number, number, number];
   if (h < sea) {
@@ -102,6 +105,8 @@ export class View3D {
   private terrainMaterial: THREE.MeshLambertMaterial;
   private hole = { value: new THREE.Vector4(0, 0, 0, 0) };
   private water: THREE.Mesh;
+  /** Lakes above the sea, each at its own water level. */
+  private lakes: THREE.Mesh;
   private blocks = new THREE.Group();
   private trees = new THREE.Group();
   private structures = new THREE.Group();
@@ -161,6 +166,9 @@ export class View3D {
     );
     this.water.renderOrder = 1;
     this.scene.add(this.water);
+    this.lakes = new THREE.Mesh(new THREE.BufferGeometry(), this.water.material);
+    this.lakes.renderOrder = 1;
+    this.scene.add(this.lakes);
     this.scene.add(this.blocks);
     this.scene.add(this.trees);
     this.scene.add(this.structures);
@@ -347,9 +355,18 @@ export class View3D {
     });
   }
 
-  private applyHeights(r: Region, heights: Float32Array, paint: Uint8Array, rebuild: boolean) {
+  private applyHeights(r: Region, heights: Float32Array, samples: Uint8Array, rebuild: boolean) {
     const n = r.nx * r.nz;
     if (heights.length !== n) return;
+    const paint = samples.subarray(0, n);
+    // Lake water's y at each point, or 0 where there is none.
+    const lake = new Float32Array(n);
+    if (samples.length >= 2 * n) {
+      for (let k = 0; k < n; k++) {
+        const v = samples[n + k];
+        if (v > 0 && heights[k] < LAKE_BASE + v) lake[k] = LAKE_BASE + v;
+      }
+    }
     let geometry = this.terrain.geometry;
     const fresh = rebuild || !geometry.getAttribute("position") || geometry.getAttribute("position").count !== n;
     if (fresh) {
@@ -376,11 +393,12 @@ export class View3D {
           min = Math.min(min, h);
           sum += h;
           count++;
-          meshColour(h, this.sea, this.snow, c);
+          const level = Math.max(this.sea, lake[k]);
+          meshColour(h, level, this.snow, c);
           const t = this.palettes?.terrains[paint[k] - 1];
           if (t) {
             const own = new THREE.Color().setRGB(t.colour[0] / 255, t.colour[1] / 255, t.colour[2] / 255, THREE.SRGBColorSpace);
-            if (h < this.sea) c.lerp(own, 0.5);
+            if (h < level) c.lerp(own, 0.5);
             else c.copy(own);
           }
           col.setXYZ(k, c.r, c.g, c.b);
@@ -413,11 +431,61 @@ export class View3D {
     this.water.scale.set(w, 1, d);
     this.water.position.set(r.x0 + w / 2, this.sea + 1, r.z0 + d / 2);
     this.water.visible = Number.isFinite(min) && min < this.sea;
+    this.buildLakes(r, heights, lake);
 
     // The camera turns around the ground, not the sea, so zooming in lands on the land.
     if (count) this.groundY = Math.max(this.sea, sum / count) + 1;
     if (fresh) this.placeCamera(r, !this.framed);
     this.needsRender = true;
+  }
+
+  /** Water over the lakes above the sea: a sheet at each lake's level over its points,
+   * reaching one point past the shore so it meets the ground rising out of it. */
+  private buildLakes(r: Region, heights: Float32Array, lake: Float32Array) {
+    const { nx, nz } = r;
+    const level = new Float32Array(nx * nz);
+    let any = false;
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        let y = 0;
+        for (let dj = -1; dj <= 1; dj++) {
+          for (let di = -1; di <= 1; di++) {
+            const a = i + di;
+            const b = j + dj;
+            if (a >= 0 && b >= 0 && a < nx && b < nz) y = Math.max(y, lake[b * nx + a]);
+          }
+        }
+        level[j * nx + i] = y;
+        if (y > 0) any = true;
+      }
+    }
+    this.lakes.geometry.dispose();
+    const geometry = new THREE.BufferGeometry();
+    this.lakes.geometry = geometry;
+    this.lakes.visible = any;
+    if (!any) return;
+    const positions = new Float32Array(nx * nz * 3);
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        const k = j * nx + i;
+        positions.set([r.x0 + i * r.step + 0.5, level[k] + 1, r.z0 + j * r.step + 0.5], k * 3);
+      }
+    }
+    const index: number[] = [];
+    for (let j = 0; j + 1 < nz; j++) {
+      for (let i = 0; i + 1 < nx; i++) {
+        const a = j * nx + i;
+        const corners = [a, a + 1, a + nx, a + nx + 1];
+        // Only cells next to lake water, with ground at every corner.
+        if (!corners.some((v) => lake[v] > 0)) continue;
+        if (corners.some((v) => level[v] === 0 || Number.isNaN(heights[v]))) continue;
+        index.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1);
+      }
+    }
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
   }
 
   /** Moves the camera with the area; frames it the first time. */

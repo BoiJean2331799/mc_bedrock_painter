@@ -521,7 +521,8 @@ fn heights(
 }
 
 /// Painted ground types for the 3D view at the same points as `heights`: one byte each,
-/// 0 for none, else the 1-based ground type.
+/// 0 for none, else the 1-based ground type; then as many bytes of lake water above the
+/// sea, 0 for none, else the water's y less `LAKE_BASE` (63).
 #[tauri::command(async)]
 fn paint_samples(
     state: State<'_, Shared>,
@@ -535,10 +536,14 @@ fn paint_samples(
         return Err("too many points asked for at once".into());
     }
     with_project(&state, |p| {
-        Ok(Response::new(
-            p.sample_terrain(x0, z0, nx, nz, step)
+        let mut out = p
+            .sample_terrain(x0, z0, nx, nz, step)
+            .map_err(|e| e.to_string())?;
+        out.extend(
+            p.sample_lakes(x0, z0, nx, nz, step)
                 .map_err(|e| e.to_string())?,
-        ))
+        );
+        Ok(Response::new(out))
     })
 }
 

@@ -78,8 +78,33 @@ impl Project {
         nz: usize,
         step: i32,
     ) -> Result<Vec<u8>> {
+        self.sample_layer(crate::paint::TERRAIN_LAYER, x0, z0, nx, nz, step)
+    }
+
+    /// Lakes above the sea at the same points as [`Project::sample_heights`]: 0 for none,
+    /// else the y of the water less [`terrain::generate::LAKE_BASE`].
+    pub fn sample_lakes(
+        &mut self,
+        x0: i32,
+        z0: i32,
+        nx: usize,
+        nz: usize,
+        step: i32,
+    ) -> Result<Vec<u8>> {
+        self.sample_layer(crate::paint::LAKE_LAYER, x0, z0, nx, nz, step)
+    }
+
+    fn sample_layer(
+        &mut self,
+        name: &str,
+        x0: i32,
+        z0: i32,
+        nx: usize,
+        nz: usize,
+        step: i32,
+    ) -> Result<Vec<u8>> {
         let step = step.max(1);
-        let Some(id) = self.layer_id(crate::paint::TERRAIN_LAYER) else {
+        let Some(id) = self.layer_id(name) else {
             return Ok(vec![0; nx * nz]);
         };
         let mut out = Vec::with_capacity(nx * nz);
@@ -132,6 +157,7 @@ impl Project {
             }
             None => vec![0; w * h],
         };
+        let lakes = self.sample_lakes(x0, z0, w, h, 1)?;
         let mut out = Vec::with_capacity(w * h);
         for j in b..h + b {
             for i in b..w + b {
@@ -143,8 +169,14 @@ impl Project {
                         .max()
                         .unwrap_or(0);
                     let t = painted[(j - b) * w + i - b];
+                    let lake = lakes[(j - b) * w + i - b];
+                    let level = terrain::generate::LAKE_BASE + i32::from(lake);
                     let code = if t > 0 {
                         PAINTED + t - 1
+                    } else if lake > 0 && top < level {
+                        // A lake bed, as deep under its water as a sea bed would be.
+                        let sea = self.settings.sea_level;
+                        ground_code(rules.ground(sea - (level - top), slope, false))
                     } else {
                         let near_water = rules.low(top)
                             && rules.near_water(i as i32, j as i32, |x, z| {

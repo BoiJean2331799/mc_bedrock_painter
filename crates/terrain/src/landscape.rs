@@ -292,10 +292,18 @@ fn lake_at(lakes: &Buckets<Lake>, x: f32, z: f32, h: f32) -> (f32, Option<i32>) 
     let mut h = h;
     let mut water = None;
     for lake in lakes.near(x, z) {
-        let wobble = 1.0 + 0.25 * fbm(x / lake.r, z / lake.r, lake.seed, 3);
-        let d = (x - lake.x).hypot(z - lake.z) / (lake.r * wobble);
+        // Bent coordinates give the lake bays and points rather than a round outline.
+        let (u, v) = (x / (lake.r * 0.8), z / (lake.r * 0.8));
+        let wx = x + 0.45 * lake.r * fbm(u, v, lake.seed, 3);
+        let wz = z + 0.45 * lake.r * fbm(u, v, lake.seed ^ 0x5a, 3);
+        let d = (wx - lake.x).hypot(wz - lake.z) / lake.r;
         if d < 1.0 {
-            h = h.min(lake.surface - lake.depth * (1.0 - d * d));
+            // The bed is a bowl in the middle that blends back into the land towards the
+            // edge, so the shore follows the land's own shape instead of a circle cut into
+            // the hillside. A river through the lake is filled in to the bed.
+            let bed = lake.surface - lake.depth * (1.0 - d * d);
+            let land = smoothstep(0.35, 1.0, d);
+            h = bed + (h.max(bed) - bed) * land;
             if h < lake.surface {
                 water = Some(lake.surface as i32);
             }
@@ -378,7 +386,7 @@ impl Landscape {
             (i.x, i.z, i.r * 1.8)
         });
         let lakes = Buckets::new(self.width, self.length, self.lake_list(&isles), |l| {
-            (l.x, l.z, l.r * 1.8)
+            (l.x, l.z, l.r * 2.2)
         });
         Plan {
             land: self,
@@ -489,7 +497,7 @@ impl Landscape {
                 }
                 let x = (cx as f32 + 0.15 + 0.7 * u(1)) * cell;
                 let z = (cz as f32 + 0.15 + 0.7 * u(2)) * cell;
-                let r = (8.0 + 56.0 * self.lake_size.clamp(0.0, 1.0)) * (0.6 + 0.8 * u(3));
+                let r = (12.0 + 76.0 * self.lake_size.clamp(0.0, 1.0)) * (0.6 + 0.8 * u(3));
                 if x < margin + r || z < margin + r || x > w - margin - r || z > l - margin - r {
                     continue;
                 }
@@ -810,7 +818,9 @@ impl Landscape {
         let w = width / scale * 0.9;
         // The channel, cut a little under the sea, and the low valley round it.
         let bed = -0.02;
-        let channel = smoothstep(w * 0.5, w * 1.6, n);
+        // Through high land the banks widen, so the river runs in a valley rather than a
+        // narrow slot with sheer walls.
+        let channel = smoothstep(w * 0.5, w * (1.6 + 6.0 * e.min(1.0)), n);
         let valley = 0.55 + 0.45 * smoothstep(w, w * 7.0, n);
         bed + (e * valley - bed) * channel
     }

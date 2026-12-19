@@ -64,6 +64,10 @@ first time: on a Mac, open the app, then go to System Settings > Privacy & Secur
    - While Trees, Scatter, Caves or Resources is picked, the rest of the map turns mostly grey
      and that tool's paint shows in a strong colour with a light edge, so even thin paint stands
      out.
+   - **Presets** (or P) paints a mix in one stroke: a preset holds a ground type, a biome, and
+     any trees, plants, scatter, your own kinds, caves or resources, each with its own density.
+     **New…** and **Edit…** make and change them; Erase takes all of it away. Presets are saved
+     in the project.
    - **Density**, for Trees, Scatter and Caves, is the most a stroke builds up to: 30% gives a
      sparse wood, 100% a thick forest. Painting over a thicker area thins it to the density.
    - **Caves** (or C) paints caves under the ground: **Caves** are wide winding tunnels

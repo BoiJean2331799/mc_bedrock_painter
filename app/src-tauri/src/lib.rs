@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use project::{
     Area, Dab, Erosion, Fade, Footprint, Ground, Mask, Mode, ObjectKind, ObjectSet, Outline, Paint,
-    PaintDab, Placement, Project, Settings, Shape, StructureInfo, TILE, Tool,
+    PaintDab, Placement, Preset, Project, Settings, Shape, StructureInfo, TILE, Tool,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -655,7 +655,7 @@ fn remove_pack(state: State<'_, Shared>, index: usize) -> Result<Info, String> {
 
 #[derive(Deserialize)]
 struct PaintRequest {
-    /// "terrain", "biome", "feature", "cave", "resources" or "objects".
+    /// "terrain", "biome", "feature", "cave", "resources", "objects" or "preset".
     layer: String,
     /// The ground type or biome, 1-based, the feature's id, or the object set's id.
     value: u32,
@@ -679,23 +679,11 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
     with_shaped_project(&state, |p, shape| {
         let mut changed = std::collections::BTreeSet::new();
         for d in dabs {
-            let small = || u8::try_from(d.value).map_err(|_| "unknown paint".to_string());
-            let paint = match d.layer.as_str() {
-                "terrain" => Paint::Terrain(small()?),
-                "biome" => Paint::Biome(small()?),
-                "feature" => Paint::Feature(
-                    *Feature::ALL
-                        .get(d.value as usize)
-                        .ok_or("unknown tree or plant")?,
-                ),
-                "cave" => Paint::Cave(
-                    *Cave::ALL
-                        .get(d.value as usize)
-                        .ok_or("unknown kind of cave")?,
-                ),
-                "resources" => Paint::Resources(d.value == 0),
-                "objects" => Paint::Objects(d.value),
-                other => return Err(format!("unknown layer {other}")),
+            // A preset lays down several kinds of paint; `value` is its id.
+            let preset = (d.layer == "preset").then_some(d.value);
+            let paint = match preset {
+                Some(_) => Paint::Terrain(1),
+                None => Paint::from_layer(&d.layer, d.value).map_err(|e| e.to_string())?,
             };
             let dab = PaintDab {
                 paint,
@@ -706,10 +694,11 @@ fn paint_dabs(state: State<'_, Shared>, dabs: Vec<PaintRequest>) -> Result<Vec<[
                 density: d.density.clamp(0.0, 1.0),
                 erase: d.erase,
             };
-            changed.extend(
-                p.apply_shaped_paint_dab(&dab, shape)
-                    .map_err(|e| e.to_string())?,
-            );
+            let tiles = match preset {
+                Some(id) => p.apply_preset_dab(id, &dab, shape),
+                None => p.apply_shaped_paint_dab(&dab, shape),
+            };
+            changed.extend(tiles.map_err(|e| e.to_string())?);
         }
         Ok(changed.into_iter().map(|(x, z)| [x, z]).collect())
     })
@@ -1198,6 +1187,44 @@ async fn import_structure(state: State<'_, Shared>, path: String) -> Result<Stri
         .unwrap_or_else(|| "structure".into());
     with_project(&state, |p| {
         p.import_structure(&name, bytes).map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command(async)]
+fn presets(state: State<'_, Shared>) -> Result<Vec<Preset>, String> {
+    with_project(&state, |p| Ok(p.presets().to_vec()))
+}
+
+#[derive(Serialize)]
+struct Presets {
+    /// The preset just saved.
+    id: Option<u32>,
+    presets: Vec<Preset>,
+    info: Info,
+}
+
+/// Adds a preset, or changes the one with the same id.
+#[tauri::command]
+fn save_preset(state: State<'_, Shared>, preset: Preset) -> Result<Presets, String> {
+    with_project(&state, |p| {
+        let id = p.save_preset(preset).map_err(|e| e.to_string())?;
+        Ok(Presets {
+            id: Some(id),
+            presets: p.presets().to_vec(),
+            info: info_of(p),
+        })
+    })
+}
+
+#[tauri::command]
+fn remove_preset(state: State<'_, Shared>, id: u32) -> Result<Presets, String> {
+    with_project(&state, |p| {
+        p.remove_preset(id).map_err(|e| e.to_string())?;
+        Ok(Presets {
+            id: None,
+            presets: p.presets().to_vec(),
+            info: info_of(p),
+        })
     })
 }
 
@@ -1723,6 +1750,9 @@ pub fn run() {
             remove_placement,
             structure_top,
             structure_blocks,
+            presets,
+            save_preset,
+            remove_preset,
             object_sets,
             add_object_set,
             update_object_set,

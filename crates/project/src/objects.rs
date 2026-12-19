@@ -243,6 +243,7 @@ impl Project {
         if self.objects.len() == before {
             return Err(Error::Format("that set is no longer in the project".into()));
         }
+        self.forget_set_in_presets(id);
         self.unsaved = true;
         Ok(())
     }

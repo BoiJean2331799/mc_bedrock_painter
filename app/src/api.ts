@@ -15,9 +15,10 @@ export type Tool =
   | "scatter"
   | "caves"
   | "resources"
+  | "presets"
   | "structure";
 /** Tools that paint a layer instead of shaping the ground. */
-export type PaintTool = "ground" | "biome" | "trees" | "scatter" | "caves" | "resources";
+export type PaintTool = "ground" | "biome" | "trees" | "scatter" | "caves" | "resources" | "presets";
 
 /** How painted caves are carved (see terrain::caves::CaveSettings). */
 export interface Caves {
@@ -114,7 +115,7 @@ export interface Dab {
 }
 
 export interface PaintDab {
-  layer: "terrain" | "biome" | "feature" | "cave" | "resources" | "objects";
+  layer: "terrain" | "biome" | "feature" | "cave" | "resources" | "objects" | "preset";
   /** The ground type or biome (1-based), the tree or plant id, or your own set's id. */
   value: number;
   x: number;
@@ -230,6 +231,27 @@ export interface UpdateReport {
 }
 
 export type Ground = "fill" | "flatten" | "as_is";
+
+/** One kind of paint in a preset, named as in a PaintDab. */
+export interface PresetItem {
+  layer: "terrain" | "biome" | "feature" | "cave" | "resources" | "objects";
+  value: number;
+  /** For everything but ground and biomes: how thick it gets, 0 to 1. */
+  density: number;
+}
+
+/** A named mix of paint laid down by one brush. */
+export interface Preset {
+  id: number;
+  name: string;
+  items: PresetItem[];
+}
+
+export interface Presets {
+  id: number | null;
+  presets: Preset[];
+  info: Info;
+}
 
 /** One structure a set of your own trees or objects can place, and how often it is picked (0 to 1). */
 export interface Variant {
@@ -371,6 +393,9 @@ export const api = {
     invoke<ArrayBuffer>("structure_top", { name, turn, mirror }),
   structureBlocks: (x0: number, z0: number, w: number, h: number) =>
     invoke<ArrayBuffer>("structure_blocks", { x0, z0, w, h }),
+  presets: () => invoke<Preset[]>("presets"),
+  savePreset: (preset: Preset) => invoke<Presets>("save_preset", { preset }),
+  removePreset: (id: number) => invoke<Presets>("remove_preset", { id }),
   objectSets: () => invoke<ObjectSet[]>("object_sets"),
   addObjectSet: (name: string, kind: ObjectSet["kind"]) => invoke<ObjectSets>("add_object_set", { name, kind }),
   updateObjectSet: (set: ObjectSet) => invoke<ObjectSets>("update_object_set", { set }),

@@ -46,10 +46,15 @@
           <button data-tool="scatter" title="Scatter stones, boulders, fallen logs, bushes and patches (S)">Scatter</button>
           <button data-tool="caves" title="Paint caves, caverns, chasms and overhangs (C)">Caves</button>
           <button data-tool="resources" title="Ores, dirt, gravel, other stone and geodes underground (O)">Resources</button>
+          <button data-tool="presets" title="Paint a mix of ground, biome, trees, scatter and more in one stroke (P)">Presets</button>
         </div>
         <div id="paint-panel" hidden>
           <div class="swatches" id="swatches" role="listbox" aria-label="What to paint"></div>
           <label class="check"><input type="checkbox" id="erase" /> Erase (X)</label>
+          <div class="brush-actions" id="preset-actions" hidden>
+            <button id="preset-new" title="Make a preset: a ground type, a biome, trees, scatter and more, each with its own density">New…</button>
+            <button id="preset-edit" title="Change the picked preset" disabled>Edit…</button>
+          </div>
           <div class="brush-actions" id="object-actions" hidden>
             <button id="object-new" title="Make your own kind from one or more .mcstructure files">Your own…</button>
             <button id="object-edit" title="Change the picked kind of your own: its variants, how often each is picked, and how many" disabled>Edit…</button>
@@ -330,6 +335,29 @@
         <p class="error" id="resources-error"></p>
         <menu>
           <button type="button" id="resources-normal">All 100%</button>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="ok" class="primary">Save</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="preset-dialog">
+      <form method="dialog" id="preset-form">
+        <h2 id="preset-title">New preset</h2>
+        <label class="field">Name <input name="name" maxlength="60" required /></label>
+        <div class="grid">
+          <label class="field">Ground <select name="ground"></select></label>
+          <label class="field">Biome <select name="biome"></select></label>
+        </div>
+        <h3>Also paint</h3>
+        <p class="hint">Trees, plants, scatter, your own kinds, caves or resources, each up to its own density.</p>
+        <div class="variants" id="preset-items"></div>
+        <div class="brush-actions">
+          <button type="button" id="preset-add-item">Add</button>
+        </div>
+        <p class="error" id="preset-error"></p>
+        <menu>
+          <button type="button" id="preset-delete" class="danger">Delete</button>
           <button value="cancel" formnovalidate>Cancel</button>
           <button value="ok" class="primary">Save</button>
         </menu>

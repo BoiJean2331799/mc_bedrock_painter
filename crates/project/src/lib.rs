@@ -21,6 +21,7 @@ pub mod export;
 pub mod objects;
 pub mod open_world;
 pub mod paint;
+pub mod presets;
 pub mod preview;
 pub mod render;
 pub mod shape;
@@ -44,6 +45,7 @@ pub use erode::{Area, Erosion};
 pub use export::Exported;
 pub use objects::{ObjectKind, ObjectSet, Variant};
 pub use paint::{Paint, PaintDab};
+pub use presets::{Preset, PresetItem};
 pub use shape::{Fade, Mask, Outline, Shape};
 pub use structures::{Footprint, Ground, Placement, StructureInfo};
 pub use tile::{LayerId, TILE, Tile};
@@ -52,8 +54,9 @@ pub use tile::{LayerId, TILE, Tile};
 pub const FORMAT: &str = "mc_bedrock_painter project";
 /// The project file version this code writes. Older versions are upgraded when opened;
 /// newer ones are refused, so an old copy of the app never damages a newer project.
-/// Version 2 added structures, version 3 add-ons, version 4 your own trees and objects.
-pub const VERSION: u32 = 4;
+/// Version 2 added structures, version 3 add-ons, version 4 your own trees and objects,
+/// version 5 paint presets.
+pub const VERSION: u32 = 5;
 
 /// Undo history keeps tile copies up to this many bytes, dropping the oldest steps.
 pub const DEFAULT_UNDO_BUDGET: usize = 512 * 1024 * 1024;
@@ -288,10 +291,13 @@ struct Header {
     /// Your own trees and objects, each painted on layer `Objects N`.
     #[serde(default)]
     objects: Vec<ObjectSet>,
+    /// Paint presets: several kinds of paint laid down by one brush.
+    #[serde(default)]
+    presets: Vec<Preset>,
 }
 
 /// Upgrades a header read from an older project file. Version 1 had no structures and
-/// version 2 no add-ons, version 3 no object sets, which read as empty lists, so they need no change.
+/// version 2 no add-ons, version 3 no object sets, version 4 no presets, which read as empty lists, so they need no change.
 fn upgrade(header: Header) -> Result<Header> {
     if header.format != FORMAT {
         return Err(Error::Format(
@@ -374,6 +380,7 @@ pub struct Project {
     /// The blocks `addons` add, worked out again whenever they change.
     custom: Vec<addons::CustomBlock>,
     objects: Vec<ObjectSet>,
+    presets: Vec<Preset>,
 }
 
 impl Project {
@@ -395,6 +402,7 @@ impl Project {
             ground_blocks: Vec::new(),
             custom: Vec::new(),
             objects: Vec::new(),
+            presets: Vec::new(),
         }
     }
 
@@ -808,6 +816,7 @@ impl Project {
             addons: self.addons.iter().map(|a| a.name.clone()).collect(),
             ground_blocks: self.ground_blocks.clone(),
             objects: self.objects.clone(),
+            presets: self.presets.clone(),
         };
         let temp = path.with_extension("bpaint-saving");
         {
@@ -932,6 +941,7 @@ impl Project {
                 .collect(),
             custom,
             objects: header.objects,
+            presets: header.presets,
         })
     }
 

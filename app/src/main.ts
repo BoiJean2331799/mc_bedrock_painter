@@ -17,6 +17,9 @@ import {
   type Mode,
   type ObjectSet,
   type ObjectSets,
+  type Preset,
+  type PresetItem,
+  type Presets,
   type PackInfo,
   type PaintDab,
   type Palettes,
@@ -92,6 +95,7 @@ const TOOL_NAMES: Record<Tool, string> = {
   scatter: "Scatter",
   caves: "Paint caves",
   resources: "Resources",
+  presets: "Paint preset",
   structure: "Structures",
 };
 const TOOL_HINTS: Record<Tool, string> = {
@@ -119,16 +123,27 @@ const TOOL_HINTS: Record<Tool, string> = {
     "Ores, dirt, gravel, other stone and geodes fill the whole map underground, as in the game. " +
     "Paint where there should be more or fewer; Density says how far, up to four times as many or none. " +
     "While Resources is picked, gold on the map means more and purple fewer.",
+  presets:
+    "Paints everything in the picked preset in one stroke: its ground, biome, trees, scatter and more, " +
+    "each up to its own density. Erase takes it all away. New… makes a preset.",
   structure:
     "Click the map to place the picked structure. Click one to pick it, drag to move it. " +
     "Press , and . to turn it, M to mirror it, Delete to take it off.",
 };
-const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees", "scatter", "caves", "resources"];
+const PAINT_TOOLS: PaintTool[] = ["ground", "biome", "trees", "scatter", "caves", "resources", "presets"];
 const isPaint = (t: Tool): t is PaintTool => (PAINT_TOOLS as Tool[]).includes(t);
 
 // What each paint tool puts down: a 1-based ground type or biome, or a tree or plant id.
 let palettes: Palettes | null = null;
-const choice: Record<PaintTool, number> = { ground: 8, biome: 3, trees: 0, scatter: 8, caves: 0, resources: 0 };
+const choice: Record<PaintTool, number> = {
+  ground: 8,
+  biome: 3,
+  trees: 0,
+  scatter: 8,
+  caves: 0,
+  resources: 0,
+  presets: 0,
+};
 const eraseBox = $<HTMLInputElement>("erase");
 const showBiomes = $<HTMLInputElement>("show-biomes");
 
@@ -148,6 +163,7 @@ function pickedSet(): ObjectSet | undefined {
 
 function swatchList(t: PaintTool) {
   if (!palettes) return [];
+  if (t === "presets") return presets.map((p) => ({ name: p.name, colour: presetColour(p), value: p.id }));
   const kind = ownKind(t);
   if (kind) {
     const builtIn = palettes.features
@@ -194,6 +210,13 @@ function showSwatches() {
     box.append(b);
   }
   $<HTMLButtonElement>("object-edit").disabled = !pickedSet();
+  $<HTMLButtonElement>("preset-edit").disabled = !pickedPreset();
+  if (t === "presets" && !list.length) {
+    const none = document.createElement("p");
+    none.className = "hint";
+    none.textContent = "No presets yet. Press New… to make one.";
+    box.append(none);
+  }
   box.querySelector(".active")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -225,6 +248,7 @@ function setTool(t: Tool) {
   $("tool-hint").textContent = TOOL_HINTS[t];
   $("paint-panel").hidden = !isPaint(t);
   $("object-actions").hidden = t !== "trees" && t !== "scatter";
+  $("preset-actions").hidden = t !== "presets";
   $("cave-actions").hidden = t !== "caves";
   $("resource-actions").hidden = t !== "resources";
   $("structure-panel").hidden = t !== "structure";
@@ -235,6 +259,7 @@ function setTool(t: Tool) {
   } else layer.ghost = null;
   // Ground types and biomes are painted fully inside the brush; strength is for the rest.
   $("strength-wrap").hidden = t === "ground" || t === "biome";
+  // A preset carries a density for each kind of paint in it.
   $("density-wrap").hidden = t !== "trees" && t !== "scatter" && t !== "caves" && t !== "resources";
   showSwatches();
   updateBiomeView();
@@ -396,6 +421,7 @@ function dabStrength(): number {
     case "scatter":
     case "caves":
     case "resources":
+    case "presets":
       return s; // share of the way to the average, rain, or full density
     default:
       return s * 0.5; // share of the way to the target
@@ -484,7 +510,218 @@ function loaded(next: Info) {
   void reloadAddons();
   void reloadPalettes();
   void reloadObjectSets();
+  void reloadPresets();
 }
+
+// ---- Paint presets ----
+
+let presets: Preset[] = [];
+
+function pickedPreset(): Preset | undefined {
+  return tool === "presets" ? presets.find((p) => p.id === choice.presets) : undefined;
+}
+
+/** A preset's swatch: its ground's colour, else its first item's, else grey. */
+function presetColour(p: Preset): number[] {
+  if (!palettes) return [128, 128, 128];
+  for (const item of p.items) {
+    const c = itemSwatch(item)?.colour;
+    if (c) return [...c];
+  }
+  return [128, 128, 128];
+}
+
+/** Every kind of paint a preset can hold beside ground and biome, as "layer:value" and a name. */
+function itemChoices(): { group: string; key: string; name: string }[] {
+  if (!palettes) return [];
+  const out: { group: string; key: string; name: string }[] = [];
+  for (const f of palettes.features) {
+    out.push({ group: f.scatter ? "Scatter" : "Trees and plants", key: `feature:${f.id}`, name: f.name });
+  }
+  for (const s of objectSets) {
+    out.push({ group: "Your own", key: `objects:${s.id}`, name: s.name });
+  }
+  for (const c of palettes.caves) out.push({ group: "Caves", key: `cave:${c.id}`, name: c.name });
+  for (const r of palettes.resources) {
+    out.push({ group: "Resources", key: `resources:${r.id}`, name: `Resources: ${r.name}` });
+  }
+  return out;
+}
+
+function itemSwatch(item: PresetItem) {
+  if (!palettes) return undefined;
+  switch (item.layer) {
+    case "terrain":
+      return palettes.terrains[item.value - 1];
+    case "biome":
+      return palettes.biomes[item.value - 1];
+    case "feature":
+      return palettes.features.find((f) => f.id === item.value);
+    case "cave":
+      return palettes.caves.find((c) => c.id === item.value);
+    case "resources":
+      return palettes.resources.find((r) => r.id === item.value);
+    case "objects": {
+      const set = objectSets.find((s) => s.id === item.value);
+      return set ? { name: set.name, colour: [...OWN_COLOUR[set.kind]] } : undefined;
+    }
+  }
+}
+
+async function reloadPresets() {
+  presets = info ? await api.presets() : [];
+  if (!presets.some((p) => p.id === choice.presets)) choice.presets = presets[0]?.id ?? 0;
+  showSwatches();
+}
+
+function presetsChanged(r: Presets) {
+  presets = r.presets;
+  if (r.id !== null) choice.presets = r.id;
+  else if (!presets.some((p) => p.id === choice.presets)) choice.presets = presets[0]?.id ?? 0;
+  update(r.info);
+  showSwatches();
+}
+
+const presetDialog = $<HTMLDialogElement>("preset-dialog");
+const presetForm = $<HTMLFormElement>("preset-form");
+const presetField = <T extends HTMLInputElement | HTMLSelectElement>(name: string) =>
+  presetForm.elements.namedItem(name) as T;
+/** The preset in the dialog, with changes not saved yet; id 0 for a new one. */
+let editingPreset: Preset | null = null;
+
+function fillSelect(select: HTMLSelectElement, none: string, names: string[], value: number) {
+  select.replaceChildren(new Option(none, "0"));
+  names.forEach((n, i) => select.append(new Option(n, String(i + 1))));
+  select.value = String(value);
+}
+
+function showPresetItems() {
+  const box = $("preset-items");
+  box.replaceChildren();
+  if (!editingPreset) return;
+  const choices = itemChoices();
+  for (const [i, item] of editingPreset.items.entries()) {
+    if (item.layer === "terrain" || item.layer === "biome") continue;
+    const row = document.createElement("div");
+    row.className = "preset-item";
+    const select = document.createElement("select");
+    let group: HTMLOptGroupElement | null = null;
+    for (const c of choices) {
+      if (group?.label !== c.group) {
+        group = document.createElement("optgroup");
+        group.label = c.group;
+        select.append(group);
+      }
+      group.append(new Option(c.name, c.key));
+    }
+    select.value = `${item.layer}:${item.value}`;
+    select.addEventListener("change", () => {
+      const [layer, value] = select.value.split(":");
+      item.layer = layer as PresetItem["layer"];
+      item.value = Number(value);
+    });
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "1";
+    slider.max = "100";
+    slider.value = String(Math.round(item.density * 100));
+    slider.title = "Density";
+    slider.setAttribute("aria-label", "Density");
+    const out = document.createElement("output");
+    out.textContent = `${slider.value}%`;
+    slider.addEventListener("input", () => {
+      item.density = Number(slider.value) / 100;
+      out.textContent = `${slider.value}%`;
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => {
+      editingPreset?.items.splice(i, 1);
+      showPresetItems();
+    });
+    row.append(select, slider, out, remove);
+    box.append(row);
+  }
+}
+
+function openPresetDialog(preset: Preset) {
+  if (!palettes) return;
+  editingPreset = structuredClone(preset);
+  const ground = preset.items.find((i) => i.layer === "terrain")?.value ?? 0;
+  const biome = preset.items.find((i) => i.layer === "biome")?.value ?? 0;
+  $("preset-title").textContent = preset.id ? "Edit preset" : "New preset";
+  presetField<HTMLInputElement>("name").value = preset.name;
+  fillSelect(presetField<HTMLSelectElement>("ground"), "Leave as it is", palettes.terrains.map((t) => t.name), ground);
+  fillSelect(presetField<HTMLSelectElement>("biome"), "Leave as it is", palettes.biomes.map((b) => b.name), biome);
+  $("preset-delete").hidden = !preset.id;
+  $("preset-error").textContent = "";
+  showPresetItems();
+  presetDialog.showModal();
+}
+
+$("preset-new").addEventListener("click", () => {
+  if (!info) return;
+  let name = "My preset";
+  for (let n = 2; presets.some((p) => p.name === name); n++) name = `My preset ${n}`;
+  openPresetDialog({ id: 0, name, items: [] });
+});
+$("preset-edit").addEventListener("click", () => {
+  const p = pickedPreset();
+  if (p) openPresetDialog(p);
+});
+$("preset-add-item").addEventListener("click", () => {
+  if (!editingPreset) return;
+  // The first kind of paint the preset doesn't hold yet.
+  const used = new Set(editingPreset.items.map((i) => `${i.layer}:${i.value}`));
+  const choices = itemChoices();
+  const first = choices.find((c) => !used.has(c.key)) ?? choices[0];
+  if (!first) return;
+  const [layer, value] = first.key.split(":");
+  editingPreset.items.push({ layer: layer as PresetItem["layer"], value: Number(value), density: 0.4 });
+  showPresetItems();
+});
+$("preset-delete").addEventListener("click", async () => {
+  if (!editingPreset?.id) return;
+  const sure = await ask(`Delete the preset ${editingPreset.name}? What you painted with it stays on the map.`, {
+    title: "Delete",
+    kind: "warning",
+    okLabel: "Delete",
+    cancelLabel: "Cancel",
+  });
+  if (!sure) return;
+  try {
+    presetsChanged(await api.removePreset(editingPreset.id));
+    presetDialog.close();
+    editingPreset = null;
+  } catch (e) {
+    $("preset-error").textContent = errorText(e);
+  }
+});
+presetForm.addEventListener("submit", async (e) => {
+  if (e.submitter?.getAttribute("value") !== "ok" || !editingPreset) return;
+  e.preventDefault();
+  const ground = Number(presetField<HTMLSelectElement>("ground").value);
+  const biome = Number(presetField<HTMLSelectElement>("biome").value);
+  const items: PresetItem[] = [
+    ...(ground ? [{ layer: "terrain" as const, value: ground, density: 1 }] : []),
+    ...(biome ? [{ layer: "biome" as const, value: biome, density: 1 }] : []),
+    ...editingPreset.items.filter((i) => i.layer !== "terrain" && i.layer !== "biome"),
+  ];
+  if (!items.length) {
+    $("preset-error").textContent = "Pick a ground type or biome, or add something to paint.";
+    return;
+  }
+  try {
+    presetsChanged(
+      await api.savePreset({ ...editingPreset, name: presetField<HTMLInputElement>("name").value, items }),
+    );
+    presetDialog.close();
+    editingPreset = null;
+  } catch (err) {
+    $("preset-error").textContent = errorText(err);
+  }
+});
 
 // ---- Your own trees and objects ----
 
@@ -1829,7 +2066,23 @@ function pump() {
 }
 
 function addDab(x: number, z: number) {
-  if (isPaint(tool)) {
+  if (tool === "presets") {
+    const preset = pickedPreset();
+    if (!preset) {
+      say("Make a preset first: press New… under Presets.");
+      return;
+    }
+    pendingPaint.push({
+      layer: "preset",
+      value: preset.id,
+      x,
+      z,
+      radius: radius(),
+      strength: dabStrength(),
+      density: 1,
+      erase: eraseBox.checked,
+    });
+  } else if (isPaint(tool)) {
     const own = pickedSet();
     const layer =
       own
@@ -2068,6 +2321,8 @@ window.addEventListener("keydown", (e) => {
     setTool("scatter");
   } else if (k === "o") {
     setTool("resources");
+  } else if (k === "p") {
+    setTool("presets");
   } else if (tool === "structure" && e.key === ",") {
     void turnStructure(-1);
   } else if (tool === "structure" && e.key === ".") {

@@ -226,3 +226,12 @@ code { font-size: 12px; }
 .variants:empty::before { content: "No variants yet. Add .mcstructure files."; color: var(--muted); font-size: 13px; }
 #object-delete { margin-right: auto; }
 button.danger { color: var(--error); }
+
+/* Paint presets */
+#preset-dialog { width: min(480px, 96vw); }
+#preset-dialog h3 { margin: 10px 0 4px; font-size: 13px; }
+.preset-item { display: grid; grid-template-columns: minmax(0, 1fr) 110px 3em auto; gap: 8px; align-items: center; font-size: 13px; }
+.preset-item select { min-width: 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.preset-item output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+#preset-items:empty::before { content: "Nothing else yet. Press Add."; }
+#preset-delete { margin-right: auto; }
